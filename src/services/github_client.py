@@ -1,0 +1,121 @@
+"""
+GitHub API client — fetch workflow run artifacts and download SARIF/JSON files.
+"""
+import io
+import logging
+import zipfile
+
+import httpx
+
+from ..core.config import settings
+
+logger = logging.getLogger(__name__)
+
+GITHUB_API = "https://api.github.com"
+
+
+def _headers() -> dict:
+    return {
+        "Authorization": f"Bearer {settings.github_token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+
+async def list_artifacts(run_id: int | str) -> list[dict]:
+    url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/actions/runs/{run_id}/artifacts"
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.get(url, headers=_headers())
+        resp.raise_for_status()
+        return resp.json().get("artifacts", [])
+
+
+async def get_default_branch() -> str:
+    url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}"
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.get(url, headers=_headers())
+        resp.raise_for_status()
+        return resp.json()["default_branch"]
+
+
+async def get_branch_sha(branch: str) -> str:
+    url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/git/ref/heads/{branch}"
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.get(url, headers=_headers())
+        resp.raise_for_status()
+        return resp.json()["object"]["sha"]
+
+
+async def create_branch(branch_name: str, from_sha: str) -> None:
+    url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/git/refs"
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.post(url, headers=_headers(), json={
+            "ref": f"refs/heads/{branch_name}",
+            "sha": from_sha,
+        })
+        resp.raise_for_status()
+
+
+async def get_file(path: str, branch: str) -> dict:
+    """Returns {content (decoded str), sha, encoding}"""
+    import base64
+    url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/contents/{path}"
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.get(url, headers=_headers(), params={"ref": branch})
+        resp.raise_for_status()
+        data = resp.json()
+        content = base64.b64decode(data["content"]).decode()
+        return {"content": content, "sha": data["sha"]}
+
+
+async def update_file(path: str, branch: str, content: str, file_sha: str, message: str) -> None:
+    import base64
+    url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/contents/{path}"
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.put(url, headers=_headers(), json={
+            "message": message,
+            "content": base64.b64encode(content.encode()).decode(),
+            "sha": file_sha,
+            "branch": branch,
+        })
+        resp.raise_for_status()
+
+
+async def create_pull_request(title: str, body: str, head: str, base: str) -> str:
+    """Returns the PR URL."""
+    url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/pulls"
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.post(url, headers=_headers(), json={
+            "title": title,
+            "body": body,
+            "head": head,
+            "base": base,
+        })
+        resp.raise_for_status()
+        return resp.json()["html_url"]
+
+
+async def download_artifact_files(artifact: dict) -> list[tuple[str, bytes]]:
+    """
+    Download a zip artifact and return list of (filename, content) for parseable files.
+    Only extracts .sarif and .json files; skips HTML/txt.
+    """
+    download_url = artifact["archive_download_url"]
+    async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
+        resp = await client.get(download_url, headers=_headers())
+        resp.raise_for_status()
+
+    files = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+            for name in zf.namelist():
+                if name.endswith((".sarif", ".json")):
+                    # Zip bomb guard: skip files > 50 MB
+                    info = zf.getinfo(name)
+                    if info.file_size > 50 * 1024 * 1024:
+                        logger.warning("Skipping oversized file %s (%d bytes)", name, info.file_size)
+                        continue
+                    files.append((name, zf.read(name)))
+    except zipfile.BadZipFile:
+        logger.exception("Bad zip for artifact %s", artifact.get("name"))
+    return files

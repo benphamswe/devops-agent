@@ -1,0 +1,35 @@
+import asyncio
+import logging
+
+from fastapi import FastAPI
+from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
+
+from .api import findings, webhook
+from .core.config import settings
+from .core.db import init_db
+from .slack.app import slack_app
+from .slack.commands import register_commands
+from .slack.events import register_events
+
+logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s — %(message)s")
+
+app = FastAPI(title="DevSec Agent", version="0.1.0")
+app.include_router(webhook.router)
+app.include_router(findings.router)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+
+register_commands(slack_app)
+register_events(slack_app)
+
+
+@app.on_event("startup")
+async def startup():
+    await init_db()
+    handler = AsyncSocketModeHandler(slack_app, settings.slack_app_token)
+    asyncio.create_task(handler.start_async())
+    logging.getLogger(__name__).info("DevSec Agent started — Slack Socket Mode active")
