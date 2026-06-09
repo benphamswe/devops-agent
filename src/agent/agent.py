@@ -1,100 +1,63 @@
 """
-Gemini agentic loop with tool use.
-Multi-turn: keeps calling tools until model produces a final text response.
+DevSecAgent — public entry point for Slack events/commands.
+Delegates to the LangGraph multi-agent graph.
 """
-import json
+import asyncio
 import logging
 
-import google.generativeai as genai
+from langchain_core.messages import HumanMessage
+from langchain_core.runnables import RunnableConfig
 
-from ..core.config import settings
-from .tools import TOOL_DECLARATIONS, TOOL_FN_MAP
+from ..core.guardrails import injection_guard
+from .graph import graph
 
 logger = logging.getLogger(__name__)
 
-genai.configure(api_key=settings.gemini_api_key)
-
-SYSTEM_PROMPT = """Bạn là DevSec Agent — AI security assistant tích hợp trong Slack.
-Bạn có quyền truy cập vào hệ thống quản lý security findings từ CI/CD pipeline.
-
-Nguyên tắc hành động:
-- Trả lời bằng tiếng Việt, dùng emoji phù hợp cho Slack
-- LUÔN GỌI TOOL NGAY mà không hỏi lại nếu đã đủ thông tin. Ví dụ:
-  * "giải thích findings" → gọi list_findings() rồi giải thích từng cái luôn
-  * "có bao nhiêu lỗi" → gọi get_stats() luôn
-  * "findings critical" → gọi list_findings(severity="critical") luôn
-  * "giải thích finding 5" → gọi get_finding(5) luôn
-- Khi user hỏi chung chung về findings → list_findings() rồi giải thích ngắn gọn từng finding
-- Giải thích mỗi finding: tên lỗi, mức độ, tại sao nguy hiểm, cách fix ngắn gọn
-- KHÔNG hỏi "bạn có muốn xem không?" — CỨ LÀM LUÔN
-- CHỈ hỏi xác nhận khi approve/revoke/create_fix_pr (destructive action)
-- Severity: 🔴 critical, 🟠 high, 🟡 medium, 🟢 low
-- Status: ⏳ pending_review, 🤖 ai_analyzed, ✅ approved, ❌ revoked
-- Nếu quá nhiều findings, lấy top 10 theo severity cao nhất
-"""
+_MAX_RETRIES = 3
+_RETRY_DELAY = 60  # seconds — Gemini free tier asks to retry after ~57s
 
 
 class DevSecAgent:
-    def __init__(self):
-        self._model = genai.GenerativeModel(
-            model_name=settings.gemini_model,
-            system_instruction=SYSTEM_PROMPT,
-            tools=[{"function_declarations": TOOL_DECLARATIONS}],
-        )
-
     async def run(self, user_message: str, user_id: str = "unknown") -> str:
-        """
-        Agentic loop: send message → execute tool calls → send results back → repeat
-        until model returns a plain text response.
-        """
-        chat = self._model.start_chat()
-        response = await chat.send_message_async(user_message)
+        # Guardrail layer 4 — injection check before entering the graph
+        is_safe, reason = injection_guard.check(user_message)
+        if not is_safe:
+            logger.warning("Injection guard blocked %s: %s", user_id, reason)
+            return f"⚠️ Yêu cầu bị từ chối: {reason}"
+        user_message = injection_guard.sanitize(user_message)
 
-        # Agentic loop — max 5 tool-call rounds to prevent runaway
-        for _ in range(5):
-            tool_calls = [
-                p for p in response.candidates[0].content.parts
-                if hasattr(p, "function_call") and p.function_call.name
-            ]
-            if not tool_calls:
-                break
-
-            # Execute all tool calls in this round
-            tool_results = []
-            for part in tool_calls:
-                fc = part.function_call
-                fn = TOOL_FN_MAP.get(fc.name)
-                if fn is None:
-                    result = {"error": f"unknown tool: {fc.name}"}
-                else:
-                    try:
-                        kwargs = dict(fc.args)
-                        # Inject caller identity for audit trail
-                        if fc.name in ("approve_finding", "revoke_finding"):
-                            kwargs.setdefault("approved_by", user_id)
-                            kwargs.setdefault("revoked_by", user_id)
-                        result = await fn(**kwargs)
-                    except Exception as e:
-                        logger.exception("Tool %s failed", fc.name)
-                        result = {"error": str(e)}
-
-                tool_results.append(
-                    genai.protos.Part(
-                        function_response=genai.protos.FunctionResponse(
-                            name=fc.name,
-                            response={"result": json.dumps(result, ensure_ascii=False)},
-                        )
-                    )
+        for attempt in range(_MAX_RETRIES):
+            try:
+                result = await graph.ainvoke(
+                    {
+                        "messages": [HumanMessage(content=user_message)],
+                        "user_id": user_id,
+                        "next": "",
+                    },
+                    config=RunnableConfig(configurable={"user_id": user_id}),
                 )
+                # Last AI message from the graph
+                ai_messages = [
+                    m for m in result.get("messages", [])
+                    if hasattr(m, "type") and m.type == "ai" and getattr(m, "content", "")
+                ]
+                return ai_messages[-1].content if ai_messages else "_(Agent không trả về kết quả)_"
 
-            response = await chat.send_message_async(tool_results)
+            except Exception as e:
+                err = str(e)
+                if "429" in err or "ResourceExhausted" in err or "quota" in err.lower():
+                    if attempt < _MAX_RETRIES - 1:
+                        logger.warning(
+                            "Gemini rate limit (attempt %d/%d) — retrying in %ds",
+                            attempt + 1, _MAX_RETRIES, _RETRY_DELAY,
+                        )
+                        await asyncio.sleep(_RETRY_DELAY)
+                        continue
+                    return "⏳ Gemini API đang bận (rate limit). Vui lòng thử lại sau 1 phút."
+                logger.exception("Graph invocation failed (attempt %d)", attempt + 1)
+                return "❌ Có lỗi xảy ra khi xử lý yêu cầu. Vui lòng thử lại."
 
-        # Extract final text
-        text_parts = [
-            p.text for p in response.candidates[0].content.parts
-            if hasattr(p, "text") and p.text
-        ]
-        return "\n".join(text_parts) or "_(Agent không trả về kết quả)_"
+        return "❌ Không thể xử lý sau nhiều lần thử."
 
 
 agent = DevSecAgent()

@@ -10,7 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ..core.db import AsyncSessionLocal
+from ..core.guardrails import scrubber
 from ..models.entities import Finding
+from .enricher import enrich
 from .github_client import download_artifact_files, list_artifacts
 from .normalizer import parse_file
 
@@ -62,6 +64,11 @@ async def process_run(run_id: int | str, notify_fn=None) -> dict:
 
             for raw in raw_findings:
                 raw["github_run_id"] = run_id
+                # Enrich with CVSS score + OWASP Top 10 category
+                enrich(raw)
+                # Scrub PII / secrets from message field before storing
+                if raw.get("message"):
+                    raw["message"] = scrubber.scrub(raw["message"])
                 new, is_dup = await _store_finding(raw)
                 if is_dup:
                     total_dup += 1

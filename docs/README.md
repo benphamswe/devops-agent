@@ -1,31 +1,27 @@
-# DevSec Agent — Documentation
+# Documentation — DevSec Agent
 
-AI-powered DevSecOps agent: nhận SAST findings từ CI/CD, phân tích bằng Gemini, tương tác qua Slack, tự tạo PR fix.
+AI-powered DevSecOps agent: nhận SAST findings từ CI/CD, phân tích bằng LangGraph multi-agent, tương tác qua Slack, tự tạo PR fix.
 
 ---
 
 ## Index
 
-| Doc | Mô tả |
+| Doc | Nội dung |
 |---|---|
-| [architecture.md](./architecture.md) | System design, data flow, component breakdown, data model |
-| [getting-started.md](./getting-started.md) | Hướng dẫn A→Z: lấy token, cấu hình, chạy, test |
-| [api-reference.md](./api-reference.md) | REST API, Slack commands, Agent tool reference |
-| [integration-essay.md](./integration-essay.md) | Kết nối với repo essay (NestJS + Next.js) |
+| [architecture.md](./architecture.md) | System diagram, component breakdown, data model SQL, tech stack, security design |
+| [getting-started.md](./getting-started.md) | A→Z: lấy GitHub token, LLM API keys, tạo Slack app, chạy Docker, expose tunnel, test |
+| [api-reference.md](./api-reference.md) | REST endpoints, slash commands, agent tools, create_fix_pr flow chi tiết |
+| [integration-essay.md](./integration-essay.md) | Kết nối với repo essay: workflow, secrets, artifacts, data flow |
 
 ---
 
 ## Quick Start
 
 ```bash
-# 1. Clone và cấu hình
-cp .env.example .env    # điền 7 biến bắt buộc
-
-# 2. Chạy
+cp .env.example .env    # điền LLM_PROVIDER + keys
 docker compose up --build
-
-# 3. Test
 curl http://localhost:8000/health
+# → {"status":"ok"}
 ```
 
 Xem [getting-started.md](./getting-started.md) để biết cách lấy từng token.
@@ -36,12 +32,14 @@ Xem [getting-started.md](./getting-started.md) để biết cách lấy từng t
 
 | Tính năng | Mô tả |
 |---|---|
-| **Auto ingest** | Webhook từ GitHub Actions → tự kéo SARIF artifacts → parse → lưu DB |
-| **AI analysis** | `/explain <id>` → Gemini giải thích lỗ hổng bằng tiếng Việt + hướng fix |
-| **Agentic chat** | Free-text trong Slack → agent tự gọi tools phù hợp |
-| **Auto fix PR** | `tạo PR fix finding <id>` → agent bump version / patch code → mở GitHub PR |
-| **Audit trail** | Approve/revoke lưu đầy đủ: ai, khi nào, lý do gì |
+| **Auto ingest** | Webhook từ GitHub Actions → kéo SARIF artifacts → parse → enrich (CWE/CVSS/OWASP) → dedup SHA-256 → PostgreSQL |
+| **GitHub Poller** | Fallback poll mỗi 5 phút, delta từ `MAX(github_run_id)` |
+| **Guardrails 4 lớp** | Webhook auth → Pydantic → PII scrub (detect-secrets) → injection guard (8 patterns) |
+| **Multi-agent chat** | Free-text Slack → keyword router → AnalysisAgent / RemediationAgent / AuditAgent |
+| **Pluggable LLM** | DeepSeek · Gemini · OpenAI · Anthropic — đổi provider = 1 dòng `.env` |
+| **Auto fix PR** | `tạo PR fix finding <id>` → bump version / patch code → GitHub PR tự động |
 | **Slack-native** | Socket Mode — không cần public URL, không cần frontend |
+| **Audit trail** | approve/revoke lưu: ai, lúc nào, lý do (min 20 chars) |
 
 ---
 
@@ -49,16 +47,32 @@ Xem [getting-started.md](./getting-started.md) để biết cách lấy từng t
 
 ```
 GitHub Actions (Trivy + Semgrep + Snyk)
-        ↓ webhook
-FastAPI Gateway
-        ↓ background
-Processor (download artifacts → parse SARIF → dedup → PostgreSQL)
-        ↓ Slack notify
-Developer trong Slack
-        ↓ @mention / slash command
-Gemini Agent (tool use loop)
-        ↓ create_fix_pr
-GitHub Pull Request
+        │ POST /webhook/pipeline-complete  (+poller fallback)
+        ▼
+FastAPI Gateway → asyncio background
+        ↓
+Processor: download artifacts → Normalizer → Enricher → Guardrails L3 → dedup → PostgreSQL
+        ↓
+Slack notify (critical/high → #security-alerts)
+        ↓
+Developer chat trong Slack
+        ↓
+Guardrails L4 → Keyword Router (0 API call)
+        ↓
+LangGraph ReAct subgraph (AnalysisAgent / RemediationAgent / AuditAgent)
+        ↓
+LLM Factory → create_fix_pr → GitHub Pull Request
 ```
 
-Xem [architecture.md](./architecture.md) để biết chi tiết.
+Xem [architecture.md](./architecture.md) để biết chi tiết từng component.
+
+---
+
+## Thêm LLM Provider mới
+
+1. Tạo `src/llm/providers/<name>.py` với `def get_model(temperature) -> BaseChatModel`
+2. Đăng ký 1 dòng trong `src/llm/factory.py`
+3. Thêm config vào `src/core/config.py` và `.env`
+4. `LLM_PROVIDER=<name>` + `docker compose restart app`
+
+Xem [getting-started.md](./getting-started.md#thêm-llm-provider-mới) để xem code ví dụ.

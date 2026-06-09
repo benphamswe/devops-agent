@@ -12,8 +12,8 @@ Hướng dẫn dựng DevSec Agent từ đầu đến lúc nhận finding trong 
 | VS Code | — | code.visualstudio.com |
 | Git | — | git-scm.com |
 | Tài khoản GitHub | — | github.com |
-| Tài khoản Google | — | Cần để tạo Gemini API key |
 | Tài khoản Slack (Workspace admin) | — | slack.com |
+| API key của ít nhất 1 LLM provider | — | xem Bước 2 |
 
 ---
 
@@ -21,23 +21,37 @@ Hướng dẫn dựng DevSec Agent từ đầu đến lúc nhận finding trong 
 
 1. Vào **github.com → Settings → Developer settings → Personal access tokens → Tokens (classic)**
 2. Bấm **Generate new token (classic)**
-3. Đặt tên: `devsec-agent`
-4. Expiration: **90 days** (hoặc 1 year)
-5. Tick scopes:
-   - ✅ `repo` (bao gồm contents:read/write, actions:read)
-   - ✅ `workflow`
-6. Bấm **Generate token** → Copy ngay (chỉ hiện 1 lần)
+3. Đặt tên: `devsec-agent`, Expiration: **90 days**
+4. Tick scopes: ✅ `repo` · ✅ `workflow`
+5. Bấm **Generate token** → Copy ngay (chỉ hiện 1 lần)
 
-> ⚠️ Không dùng Fine-grained PAT nếu org cấm token lifetime > 366 ngày.
+> ⚠️ Dùng classic PAT. Fine-grained PAT thường bị chặn bởi org policy.
 
 ---
 
-## Bước 2 — Lấy Gemini API Key
+## Bước 2 — Lấy LLM API Key
+
+Chọn **1 trong 4 provider** (có thể dùng nhiều cùng lúc):
+
+### DeepSeek (khuyên dùng — giá rẻ, không rate limit free tier)
+
+1. Vào **platform.deepseek.com → API Keys**
+2. Bấm **Create new API key** → Copy `sk-...`
+
+### Google Gemini
 
 1. Vào **aistudio.google.com/apikey**
-2. Đăng nhập Google account
-3. Bấm **Create API key** → chọn project (hoặc tạo mới)
-4. Copy API key dạng `AIza...`
+2. Bấm **Create API key** → Copy `AIza...`
+
+### OpenAI
+
+1. Vào **platform.openai.com/api-keys**
+2. Bấm **Create new secret key** → Copy `sk-...`
+
+### Anthropic
+
+1. Vào **console.anthropic.com/settings/keys**
+2. Bấm **Create Key** → Copy `sk-ant-...`
 
 ---
 
@@ -46,42 +60,36 @@ Hướng dẫn dựng DevSec Agent từ đầu đến lúc nhận finding trong 
 ### 3.1 Tạo app mới
 
 1. Vào **api.slack.com/apps** → **Create New App** → **From scratch**
-2. App Name: `devsec-agent`
-3. Workspace: chọn workspace của bạn → **Create App**
+2. App Name: `devsec-agent`, Workspace: chọn workspace → **Create App**
 
 ### 3.2 Bật Socket Mode
 
-1. Sidebar → **Socket Mode** → Toggle **Enable Socket Mode** → ON
-2. Popup **Generate an app-level token**:
-   - Token Name: `socket-token`
-   - Bấm **Add Scope** → chọn `connections:write`
-   - Bấm **Generate**
+1. Sidebar → **Socket Mode** → Toggle ON
+2. Token Name: `socket-token`, Add Scope: `connections:write` → **Generate**
 3. Copy token `xapp-1-...` → đây là `SLACK_APP_TOKEN`
 
-### 3.3 Thêm Bot Token Scopes
+### 3.3 Bot Token Scopes
 
-1. Sidebar → **OAuth & Permissions** → kéo xuống **Bot Token Scopes**
-2. Bấm **Add an OAuth Scope**, thêm lần lượt:
-   ```
-   chat:write
-   commands
-   app_mentions:read
-   im:read
-   im:write
-   reactions:write
-   message.channels
-   ```
+Sidebar → **OAuth & Permissions** → **Bot Token Scopes** → Add:
+```
+chat:write
+commands
+app_mentions:read
+im:read
+im:write
+reactions:write
+message.channels
+```
 
 ### 3.4 Subscribe Events
 
-1. Sidebar → **Event Subscriptions** → Toggle ON
-2. **Subscribe to bot events** → **Add Bot User Event**:
-   ```
-   app_mention
-   message.im
-   message.channels
-   ```
-3. Bấm **Save Changes**
+Sidebar → **Event Subscriptions** → Toggle ON → **Subscribe to bot events**:
+```
+app_mention
+message.im
+message.channels
+```
+→ **Save Changes**
 
 ### 3.5 Tạo Slash Commands
 
@@ -95,19 +103,15 @@ Sidebar → **Slash Commands** → **Create New Command** (làm 5 lần):
 | `/revoke` | Revoke a finding |
 | `/secstats` | Security dashboard stats |
 
-> Request URL: để trống hoặc điền tạm — Socket Mode không cần URL.
+> Request URL: để trống — Socket Mode không cần URL.
 
 ### 3.6 Lấy Signing Secret
 
-1. Sidebar → **Basic Information** → **App Credentials**
-2. Bấm **Show** bên cạnh **Signing Secret**
-3. Copy chuỗi hex 32 ký tự → đây là `SLACK_SIGNING_SECRET`
+Sidebar → **Basic Information** → **App Credentials** → **Show** bên cạnh **Signing Secret** → Copy hex 32 ký tự → `SLACK_SIGNING_SECRET`
 
 ### 3.7 Install App
 
-1. Sidebar → **OAuth & Permissions** → cuộn lên đầu trang
-2. Bấm **Install to Workspace** → **Allow**
-3. Copy **Bot User OAuth Token** dạng `xoxb-...` → đây là `SLACK_BOT_TOKEN`
+Sidebar → **OAuth & Permissions** → **Install to Workspace** → **Allow** → Copy **Bot User OAuth Token** `xoxb-...` → `SLACK_BOT_TOKEN`
 
 ---
 
@@ -121,7 +125,7 @@ cp .env.example .env
 Điền đầy đủ:
 
 ```env
-# PostgreSQL (Docker Compose tự xử lý, không cần đổi)
+# PostgreSQL (Docker Compose tự xử lý)
 DATABASE_URL=postgresql+asyncpg://devsec:devsec@db:5432/devsec
 POSTGRES_PASSWORD=devsec
 
@@ -130,22 +134,41 @@ GITHUB_TOKEN=ghp_xxxxxxxxxxxxxxxxxxxx
 GITHUB_OWNER=your-github-username
 GITHUB_REPO=your-repo-name
 
-# Gemini (từ Bước 2)
+# LLM Provider — chọn 1: deepseek | gemini | openai | anthropic
+LLM_PROVIDER=deepseek
+
+# DeepSeek (từ Bước 2)
+DEEPSEEK_API_KEY=sk-xxxxxxxxxxxxxxxxxxxx
+DEEPSEEK_MODEL=deepseek-chat
+
+# Gemini (cũng dùng cho dependency parsing trong tools.py)
 GEMINI_API_KEY=AIzaxxxxxxxxxxxxxxxxxxxx
 GEMINI_MODEL=gemini-2.5-flash
+
+# OpenAI (để trống nếu không dùng)
+OPENAI_API_KEY=
+OPENAI_MODEL=gpt-4o
+
+# Anthropic (để trống nếu không dùng)
+ANTHROPIC_API_KEY=
+ANTHROPIC_MODEL=claude-opus-4-8
 
 # Slack (từ Bước 3)
 SLACK_BOT_TOKEN=xoxb-xxxx-xxxx-xxxx
 SLACK_APP_TOKEN=xapp-1-xxxx-xxxx-xxxx
 SLACK_SIGNING_SECRET=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-SLACK_NOTIFY_CHANNEL=#security-alerts   # channel bot sẽ gửi alert
+SLACK_NOTIFY_CHANNEL=#security-alerts
 
-# Webhook auth — tự đặt chuỗi bất kỳ
+# Webhook auth
 CI_WEBHOOK_TOKEN=your-random-secret-here
+
+# Poller (optional)
+POLLING_INTERVAL_SECONDS=300
+POLLING_BRANCH=main
 ```
 
-Tạo `CI_WEBHOOK_TOKEN` ngẫu nhiên:
 ```bash
+# Tạo CI_WEBHOOK_TOKEN ngẫu nhiên
 python3 -c "import secrets; print(secrets.token_hex(16))"
 ```
 
@@ -157,35 +180,27 @@ python3 -c "import secrets; print(secrets.token_hex(16))"
 docker compose up --build
 ```
 
-Lần đầu sẽ:
-1. Pull `postgres:17-alpine`
-2. Build Python image
-3. Chạy Alembic migration (tạo bảng `findings`)
-4. Start FastAPI + Slack Socket Mode
+Docker Compose tự động: PostgreSQL healthy → Alembic migration → FastAPI + Slack + GitHub Poller.
 
-Kiểm tra:
 ```bash
-# API healthy
+# Kiểm tra
 curl http://localhost:8000/health
 # → {"status":"ok"}
 
-# Logs
 docker compose logs app --tail=20
-# → ⚡️ Bolt app is running!
+# → DevSec Agent started — Slack Socket Mode + GitHub Poller active
+# → Poller started — interval=300s
 ```
 
 ---
 
 ## Bước 6 — Expose ra ngoài (để GitHub Actions gọi được)
 
-### Dùng VS Code Dev Tunnels (khuyên dùng)
+### VS Code Dev Tunnels (khuyên dùng)
 
-1. VS Code → tab **Ports** (bottom panel)
-2. **Add Port** → nhập `8000`
-3. Cột **Visibility** → đổi thành **Public**
-4. Copy URL dạng `https://xxxx-8000.asse.devtunnels.ms`
-
-### Test tunnel
+1. VS Code → tab **Ports** → **Add Port** → `8000`
+2. Cột **Visibility** → **Public**
+3. Copy URL `https://xxxx-8000.asse.devtunnels.ms`
 
 ```bash
 curl https://xxxx-8000.asse.devtunnels.ms/health
@@ -196,18 +211,17 @@ curl https://xxxx-8000.asse.devtunnels.ms/health
 
 ## Bước 7 — Thêm Secrets vào repo essay
 
-Vào **github.com/[owner]/[repo] → Settings → Secrets and variables → Actions → New repository secret**:
+**github.com/[owner]/[repo] → Settings → Secrets and variables → Actions**:
 
 | Secret | Giá trị |
 |---|---|
-| `DEVSEC_AGENT_URL` | URL tunnel (vd: `https://xxxx-8000.asse.devtunnels.ms`) |
+| `DEVSEC_AGENT_URL` | URL tunnel hoặc server |
 | `DEVSEC_AGENT_TOKEN` | Giá trị `CI_WEBHOOK_TOKEN` trong `.env` |
 
 ---
 
 ## Bước 8 — Invite bot vào Slack channel
 
-Trong Slack, vào channel muốn nhận alert (vd: `#security-alerts`):
 ```
 /invite @devsec-agent
 ```
@@ -216,37 +230,72 @@ Trong Slack, vào channel muốn nhận alert (vd: `#security-alerts`):
 
 ## Bước 9 — Test end-to-end
 
-### Test webhook thủ công
-
 ```bash
-# Lấy run_id thật từ GitHub Actions
-RUN_ID=27149107149
-
+# Trigger xử lý thủ công
 curl -X POST https://xxxx-8000.asse.devtunnels.ms/webhook/pipeline-complete \
   -H "Content-Type: application/json" \
-  -H "X-Webhook-Token: your-ci-webhook-token" \
-  -d "{\"run_id\": $RUN_ID, \"repository\": \"owner/repo\", \"pipeline_status\": \"passed\"}"
+  -H "X-Webhook-Token: <CI_WEBHOOK_TOKEN>" \
+  -d '{"run_id": <RUN_ID>, "repository": "owner/repo", "pipeline_status": "passed"}'
+
+# Xem findings
+curl https://xxxx-8000.asse.devtunnels.ms/findings/ | python3 -m json.tool
 ```
 
-Xem log xử lý:
-```bash
-docker compose logs app -f
 ```
+# Trong Slack
+@devsec-agent có bao nhiêu lỗi critical?
+@devsec-agent liệt kê findings chưa review
+@devsec-agent tạo PR fix finding 1
 
-### Test Slack
-
-```
-# Trong channel (cần tag)
-@devsec-agent liệt kê findings
-
-# Slash commands
 /secstats
 /findings high
 /explain 1
-
-# Trong thread (không cần tag)
-tạo PR fix finding 1
 ```
+
+---
+
+## Đổi LLM Provider
+
+Chỉ cần đổi 1 dòng trong `.env`:
+
+```env
+LLM_PROVIDER=anthropic   # deepseek | gemini | openai | anthropic
+```
+
+Rồi restart:
+```bash
+docker compose restart app
+```
+
+Không cần rebuild image, không sửa code.
+
+---
+
+## Thêm LLM Provider mới
+
+1. Tạo `src/llm/providers/<name>.py`:
+```python
+from langchain_openai import ChatOpenAI  # hoặc langchain_xxx
+from ...core.config import settings
+
+def get_model(temperature: float = 0):
+    return ChatOpenAI(
+        model=settings.<name>_model,
+        api_key=settings.<name>_api_key,
+        base_url="https://api.<name>.com",
+        temperature=temperature,
+    )
+```
+
+2. Đăng ký trong `src/llm/factory.py`:
+```python
+_REGISTRY = {
+    ...
+    "<name>": "src.llm.providers.<name>",
+}
+```
+
+3. Thêm vào `config.py` và `.env`, rebuild image.
 
 ---
 
@@ -254,9 +303,10 @@ tạo PR fix finding 1
 
 | Lỗi | Nguyên nhân | Fix |
 |---|---|---|
-| `403 Forbidden` GitHub API | Token thiếu scope hoặc lifetime quá dài | Tạo lại classic PAT với scope `repo` + `workflow` |
-| `not_in_channel` Slack | Bot chưa được invite | `/invite @devsec-agent` trong channel |
+| `403 Forbidden` GitHub API | Token thiếu scope | Tạo lại classic PAT với `repo` + `workflow` |
+| `not_in_channel` Slack | Bot chưa được invite | `/invite @devsec-agent` |
 | Bot không reply trong thread | Thiếu scope `message.channels` | Add scope → Reinstall app |
-| `unhealthy` container | `curl` không có trong image | Dùng Python healthcheck (đã fix trong `docker-compose.yml`) |
-| Webhook 401 | Token không khớp | Kiểm tra `CI_WEBHOOK_TOKEN` trong `.env` và GitHub Secret |
-| Findings không lưu được | Timezone mismatch | Đảm bảo migration `0002_timestamptz` đã chạy |
+| `⏳ Gemini API đang bận` | Rate limit free tier | Đổi sang DeepSeek hoặc đợi 1 phút |
+| `Unknown LLM_PROVIDER` | Sai giá trị LLM_PROVIDER | Xem danh sách: `deepseek\|gemini\|openai\|anthropic` |
+| Webhook 401 | Token không khớp | Kiểm tra `CI_WEBHOOK_TOKEN` |
+| Findings không có CVSS | `cwe2` chưa map được CWE | Bình thường nếu tool không trả CWE ID |

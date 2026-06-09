@@ -2,7 +2,7 @@
 
 ## Overview
 
-DevSec Agent là hệ thống DevSecOps tích hợp AI, nhận findings từ CI/CD pipeline, phân tích bằng Gemini, và tương tác với developer qua Slack. Không cần frontend riêng.
+DevSec Agent là hệ thống DevSecOps tích hợp AI, nhận findings từ CI/CD pipeline, phân tích bằng LLM, và tương tác với developer qua Slack. Không cần frontend riêng.
 
 ---
 
@@ -20,71 +20,60 @@ DevSec Agent là hệ thống DevSecOps tích hợp AI, nhận findings từ CI/
 │                                                                  │
 │   ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────┐   │
 │   │  Trivy   │  │ Semgrep  │  │   Snyk   │  │  Gitleaks    │   │
-│   │ (image + │  │  (SAST)  │  │  (SCA)   │  │  (secrets)   │   │
-│   │   fs)    │  │          │  │          │  │              │   │
+│   │(fs+image)│  │  (SAST)  │  │  (SCA)   │  │  (secrets)   │   │
 │   └────┬─────┘  └────┬─────┘  └────┬─────┘  └──────┬───────┘   │
-│        └─────────────┴──────────────┴────────────────┘          │
+│        └─────────────┴─────────────┴────────────────┘           │
 │                    SARIF / JSON artifacts                        │
-│                          │                                       │
 │              POST /webhook/pipeline-complete                     │
 └─────────────────────────┬────────────────────────────────────────┘
-                          │ webhook
+                          │ webhook (+ poller fallback every 5 min)
                           ▼
 ┌──────────────────────────────────────────────────────────────────┐
 │                    DevSec Agent (FastAPI)                         │
 │                                                                  │
-│  ┌─────────────────────────────────────────────────────────┐    │
-│  │                   Webhook Handler                        │    │
-│  │  POST /webhook/pipeline-complete → asyncio.create_task  │    │
-│  └─────────────────────────┬───────────────────────────────┘    │
-│                            │ background                          │
-│  ┌─────────────────────────▼───────────────────────────────┐    │
-│  │                    Processor Pipeline                    │    │
-│  │                                                         │    │
-│  │  GitHub API → Download artifacts (ZIP)                  │    │
-│  │       ↓                                                 │    │
-│  │  Normalizer — parse SARIF / Trivy JSON / DepCheck JSON  │    │
-│  │       ↓                                                 │    │
-│  │  Dedup — SHA-256(rule_id + file_path + message)         │    │
-│  │       ↓                                                 │    │
-│  │  PostgreSQL — INSERT findings                           │    │
-│  │       ↓                                                 │    │
-│  │  Slack Notify — critical/high → #security-alerts        │    │
-│  └─────────────────────────────────────────────────────────┘    │
+│  Webhook Handler → asyncio background task                       │
+│       ↓                                                          │
+│  GitHub API → Download artifacts (ZIP, 50MB Zip Bomb guard)      │
+│       ↓                                                          │
+│  Normalizer — SARIF / Trivy JSON / DepCheck JSON / SpotBugs XML  │
+│       ↓                                                          │
+│  Enricher  — CWE name · CVSS score · OWASP Top 10 2021          │
+│       ↓                                                          │
+│  Guardrails Layer 3 — scrub PII (email, IP, secrets)             │
+│       ↓                                                          │
+│  Dedup — SHA-256(rule_id | file_path | message[:200])            │
+│       ↓                                                          │
+│  PostgreSQL 17 — INSERT findings                                 │
+│       ↓                                                          │
+│  Slack notify — critical/high → #security-alerts                 │
 │                                                                  │
-│  ┌─────────────────────────────────────────────────────────┐    │
-│  │              Gemini Agent (tool use loop)                │    │
-│  │                                                         │    │
-│  │  User message → Gemini → tool calls → execute → reply   │    │
-│  │                                                         │    │
-│  │  Tools: list_findings · get_finding · approve_finding   │    │
-│  │         revoke_finding · get_stats · create_fix_pr      │    │
-│  └─────────────────────────────────────────────────────────┘    │
+│  ┌──────────────────────────────────────────────────────────┐   │
+│  │          LangGraph Multi-Agent System                     │   │
+│  │                                                          │   │
+│  │  Slack message → Guardrails L4 (injection check)         │   │
+│  │       ↓                                                  │   │
+│  │  Router (keyword matching, 0 API call)                   │   │
+│  │       ↓                                                  │   │
+│  │  ┌────────────┐ ┌──────────────────┐ ┌──────────────┐   │   │
+│  │  │AnalysisAgent│ │RemediationAgent  │ │  AuditAgent  │   │   │
+│  │  │list·get·stat│ │get·create_fix_pr │ │get·approve   │   │   │
+│  │  │            │ │                  │ │·revoke       │   │   │
+│  │  └─────┬──────┘ └────────┬─────────┘ └──────┬───────┘   │   │
+│  │        └────────────────┼──────────────────┘            │   │
+│  │                         ↓                                │   │
+│  │              LLM Factory (get_llm())                     │   │
+│  │              LLM_PROVIDER=deepseek|gemini|openai|...     │   │
+│  └──────────────────────────────────────────────────────────┘   │
 │                                                                  │
-│  ┌─────────────────────────────────────────────────────────┐    │
-│  │                   Slack Interface                        │    │
-│  │                  (Socket Mode — no public URL)           │    │
-│  │                                                         │    │
-│  │  Slash commands: /findings /explain /approve /revoke    │    │
-│  │                  /secstats                              │    │
-│  │  Events: @mention → agent · DM → agent                 │    │
-│  │          thread message → agent (no tag needed)         │    │
-│  └─────────────────────────────────────────────────────────┘    │
-└──────────────────────────────────────────────────────────────────┘
-                          │
-                          ▼
-┌──────────────────────────────────────────────────────────────────┐
-│                    PostgreSQL 17                                  │
-│           findings table (dedup, audit trail, AI output)         │
-└──────────────────────────────────────────────────────────────────┘
-                          │
-                    create_fix_pr
-                          │
-                          ▼
-┌──────────────────────────────────────────────────────────────────┐
-│                      GitHub API                                  │
-│        create branch → commit fix → open Pull Request            │
-└──────────────────────────────────────────────────────────────────┘
+│  Slack Interface (Socket Mode — không cần public URL)            │
+│  /findings  /explain  /approve  /revoke  /secstats              │
+└─────────────────────────────────────────────────────────────────┘
+         │                              │ create_fix_pr
+         ▼                              ▼
+┌────────────────────┐        ┌─────────────────────────┐
+│   PostgreSQL 17    │        │       GitHub API         │
+│ findings + audit   │        │ branch → commit → PR     │
+└────────────────────┘        └─────────────────────────┘
 ```
 
 ---
@@ -100,72 +89,85 @@ DevSec Agent là hệ thống DevSecOps tích hợp AI, nhận findings từ CI/
 | `/findings/` | GET | List findings | — |
 | `/findings/{id}` | GET | Get finding detail | — |
 
-### Processor Pipeline (`src/services/processor.py`)
-
-Chạy background sau khi webhook nhận được `run_id`:
+### Ingest Pipeline (`src/services/processor.py`)
 
 ```
 list_artifacts(run_id)
-  → filter by PARSEABLE_PREFIXES (trivy/semgrep/codeql/snyk/...)
-  → download_artifact_files() — unzip, guard Zip Bomb > 50MB
+  → filter by PARSEABLE_PREFIXES
+  → download_artifact_files() — unzip, Zip Bomb guard > 50MB
   → parse_file() — SARIF / Trivy JSON / DepCheck JSON / SpotBugs XML
+  → enrich() — CWE name, CVSS score, OWASP Top 10 category
+  → scrubber.scrub(message) — PII / secret removal
   → dedup SHA-256(rule_id|file_path|message[:200])
-  → INSERT findings (skip on IntegrityError = duplicate)
-  → notify_new_finding() — Slack notify cho critical/high
+  → INSERT findings (skip IntegrityError = duplicate)
+  → notify_new_finding() — Slack alert critical/high
 ```
 
-### Normalizer (`src/services/normalizer.py`)
+### Guardrails (`src/core/guardrails.py`)
 
-Lenient parser — mỗi file isolated, 1 lỗi không kill cả batch:
-
-| Format | Tool | Parser |
+| Layer | Where | What |
 |---|---|---|
-| SARIF 2.1.x | Semgrep, CodeQL, Trivy | `_parse_sarif()` |
-| JSON `Results[]` | Trivy | `_parse_trivy()` |
-| JSON `dependencies[]` | OWASP DepCheck | `_parse_depcheck()` |
-| XML `BugInstance` | SpotBugs | `_parse_spotbugs_xml()` |
+| L1 | `webhook.py` | `X-Webhook-Token` auth |
+| L2 | FastAPI edge | Pydantic schema validation |
+| L3 | `processor.py` | PII scrub (email, IP) + detect-secrets |
+| L4 | `agent/agent.py` | Prompt injection check + sanitize (2000 char limit) |
 
-### Gemini Agent (`src/agent/agent.py`)
+### LangGraph Multi-Agent System (`src/agent/`)
 
-Multi-turn agentic loop — tối đa 5 vòng tool call:
+**Spec-driven** — mỗi agent có contract riêng: system prompt, toolset, scope.
 
 ```
-user message
-  → Gemini (system prompt + tool declarations)
-  → tool_calls[] trong response
-  → execute tools concurrently
-  → FunctionResponse → Gemini
-  → lặp lại cho đến khi không còn tool call
-  → trả text cuối cho Slack
+Slack message
+    ↓ Guardrail L4
+Router (keyword regex, 0 API call)
+    ├── "tạo pr / fix / patch"  → RemediationAgent
+    ├── "approve / revoke / duyệt" → AuditAgent
+    └── (default)               → AnalysisAgent
+            ↓
+    LangGraph ReAct subgraph (create_react_agent)
+    Gemini/DeepSeek → tool_calls → ToolNode → FunctionResponse → loop
+            ↓
+    Slack reply
 ```
 
-### Tools (`src/agent/tools.py`)
+#### Agent Specs
 
-| Tool | Mô tả | Confirm? |
+| Agent | Scope | Tools |
 |---|---|---|
-| `list_findings(severity, status, limit)` | Lọc findings từ DB | Không |
-| `get_finding(finding_id)` | Chi tiết 1 finding | Không |
-| `get_stats()` | Thống kê tổng hợp | Không |
-| `approve_finding(id, reason, by)` | Approve + audit trail | **Có** |
-| `revoke_finding(id, reason, by)` | Revoke approval | **Có** |
-| `create_fix_pr(finding_id, by)` | Tạo GitHub PR fix | **Có** |
+| `AnalysisAgent` | List, explain, stats | `list_findings` · `get_finding` · `get_stats` |
+| `RemediationAgent` | Auto fix PR | `get_finding` · `create_fix_pr` |
+| `AuditAgent` | Approve / revoke | `get_finding` · `approve_finding` · `revoke_finding` |
 
-### create_fix_pr Flow
+### LLM Provider Factory (`src/llm/`)
+
+**Open/Closed principle** — thêm provider mới không đụng code cũ.
 
 ```
-finding_id
-  → get default branch SHA
-  → create branch fix/devsec-{id}-{rule_id}
-  → if tool in (Trivy, Snyk, DepCheck):
-      parse package + fixed_version từ message (regex → Gemini fallback)
-      find package.json (be/ → fe/ → root)
-      bump version → git commit
-  → else (Semgrep, CodeQL):
-      fetch file content
-      Gemini generate fixed_content
-      git commit
-  → create PR → return PR URL
+config: LLM_PROVIDER=deepseek
+        ↓
+get_llm()  ← factory.py
+        ↓
+providers/deepseek.py   → ChatOpenAI(base_url="api.deepseek.com")
+providers/gemini.py     → ChatOpenAI(base_url="generativelanguage.googleapis.com/...")
+providers/openai.py     → ChatOpenAI()
+providers/anthropic.py  → ChatAnthropic()
 ```
+
+Thêm provider mới: tạo file → đăng ký 1 dòng trong `factory.py` → đổi `LLM_PROVIDER` trong `.env`.
+
+### GitHub Poller (`src/services/poller.py`)
+
+Fallback khi webhook miss. Poll GitHub mỗi `POLLING_INTERVAL_SECONDS` (default 300s):
+- Query `MAX(github_run_id)` từ DB → chỉ xử lý runs mới hơn
+- Filter `conclusion in (success, failure)` — skip in_progress/cancelled
+- Dedup trong processor đảm bảo không lưu trùng dù webhook đã xử lý
+
+### Enricher (`src/services/enricher.py`)
+
+Enrich mỗi finding sau khi parse, trước khi store:
+- **CWE name** — lookup từ `cwe2` library (best-effort)
+- **OWASP Top 10 2021** — mapping 80 CWE → category (A01–A10)
+- **CVSS score** — giữ nếu parser đã có, fallback từ severity (critical→9.5, high→7.5, ...)
 
 ---
 
@@ -177,13 +179,13 @@ findings (
   rule_id         VARCHAR(256),       -- CVE-2024-xxx / semgrep.rule.id
   tool            VARCHAR(64),        -- Trivy / Semgrep / Snyk / ...
   severity        VARCHAR(32),        -- critical / high / medium / low / info
-  message         TEXT,
+  message         TEXT,               -- scrubbed (PII removed)
   file_path       VARCHAR(512),
   line_number     INTEGER,
-  cwe_id          VARCHAR(32),
-  cvss_score      FLOAT,
-  owasp_category  VARCHAR(128),
-  status          VARCHAR(32),        -- pending_review → ai_analyzed → approved / revoked
+  cwe_id          VARCHAR(32),        -- CWE-89
+  cvss_score      FLOAT,              -- enriched
+  owasp_category  VARCHAR(128),       -- A03:2021 - Injection (enriched)
+  status          VARCHAR(32),        -- pending_review → ai_analyzed → approved/revoked
   github_run_id   VARCHAR(64),
   dedup_hash      VARCHAR(64) UNIQUE, -- SHA-256(rule_id|file_path|message[:200])
   ai_explanation  TEXT,
@@ -205,20 +207,27 @@ findings (
 |---|---|
 | **Runtime** | Python 3.13 |
 | **Web framework** | FastAPI 0.115 + Uvicorn |
-| **Database** | PostgreSQL 17 (asyncpg driver) |
+| **Database** | PostgreSQL 17 (asyncpg, TIMESTAMPTZ) |
 | **ORM / Migration** | SQLAlchemy 2.0 async + Alembic |
-| **AI** | Google Gemini (`google-generativeai`, structured tool use) |
-| **Slack** | `slack-bolt` Socket Mode (không cần public URL) |
+| **Agent framework** | LangGraph (ReAct subgraphs + supervisor routing) |
+| **LLM providers** | DeepSeek · Gemini · OpenAI · Anthropic (pluggable via factory) |
+| **Slack** | `slack-bolt` Socket Mode |
 | **HTTP client** | httpx (async) |
-| **Container** | Docker + Docker Compose |
+| **Enrichment** | `cwe2` (CWE DB) + OWASP mapping |
+| **Guardrails** | `detect-secrets` + regex PII scrub |
+| **Container** | Docker + Docker Compose (3 services) |
 
 ---
 
 ## Security Design
 
-- **Webhook auth**: `X-Webhook-Token` header — phải match `CI_WEBHOOK_TOKEN` trong `.env`
-- **Destructive actions**: `approve`, `revoke`, `create_fix_pr` — agent luôn hỏi xác nhận user trước khi thực thi
-- **Audit trail**: mọi approve/revoke lưu `approved_by`, `approved_at`, `approval_reason` (min 20 chars)
-- **Zip Bomb guard**: skip file > 50MB khi unzip artifacts
-- **Dedup**: SHA-256 hash prevent duplicate findings từ nhiều run
-- **Non-root container**: Dockerfile chạy với user `appuser`
+| Concern | Implementation |
+|---|---|
+| **Webhook auth** | `X-Webhook-Token` header — match `CI_WEBHOOK_TOKEN` |
+| **PII in findings** | Layer 3: scrub email/IP/secrets trước khi lưu DB và gọi LLM |
+| **Prompt injection** | Layer 4: 8 regex patterns + 2000 char limit trước khi vào LangGraph |
+| **Destructive actions** | `approve`, `revoke`, `create_fix_pr` — agent hỏi confirm user trước |
+| **Audit trail** | `approved_by`, `approved_at`, `approval_reason` (min 20 chars) |
+| **Zip Bomb** | Skip file > 50MB khi unzip artifacts |
+| **Dedup** | SHA-256 prevent duplicate findings từ nhiều CI run |
+| **Non-root container** | Dockerfile chạy với user `appuser` |

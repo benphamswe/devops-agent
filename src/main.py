@@ -7,6 +7,7 @@ from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 from .api import findings, webhook
 from .core.config import settings
 from .core.db import init_db
+from .services.poller import GitHubPoller
 from .slack.app import slack_app
 from .slack.commands import register_commands
 from .slack.events import register_events
@@ -32,4 +33,5 @@ async def startup():
     await init_db()
     handler = AsyncSocketModeHandler(slack_app, settings.slack_app_token)
     asyncio.create_task(handler.start_async())
-    logging.getLogger(__name__).info("DevSec Agent started — Slack Socket Mode active")
+    asyncio.create_task(GitHubPoller().start())
+    logging.getLogger(__name__).info("DevSec Agent started — Slack Socket Mode + GitHub Poller active")

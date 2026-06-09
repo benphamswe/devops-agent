@@ -12,9 +12,24 @@ class Settings(BaseSettings):
     github_owner: str
     github_repo: str
 
-    # Gemini
-    gemini_api_key: str
+    # Active provider for LangGraph agents
+    llm_provider: str = "deepseek"   # deepseek | gemini | openai | anthropic
+
+    # DeepSeek
+    deepseek_api_key: str = ""
+    deepseek_model: str = "deepseek-chat"
+
+    # Gemini (also used by tools.py for dependency parsing)
+    gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
+
+    # OpenAI
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o"
+
+    # Anthropic
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-4-8"
 
     # Slack
     slack_bot_token: str
@@ -24,6 +39,11 @@ class Settings(BaseSettings):
 
     # Webhook auth
     ci_webhook_token: str = ""
+
+    # Poller
+    polling_interval_seconds: int = 300
+    polling_workflow_name: str = ""   # empty = all workflows
+    polling_branch: str = "main"
 
     # App
     app_env: str = "development"

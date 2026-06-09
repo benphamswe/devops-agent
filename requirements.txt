@@ -6,8 +6,18 @@ sqlalchemy==2.0.36
 asyncpg==0.30.0
 greenlet==3.1.1
 alembic==1.14.0
+# LangGraph multi-agent framework
+langgraph>=0.2.0
+langchain-core>=0.3.0
+# LLM providers — thêm provider mới: pip install langchain-<name>
+langchain-openai>=0.3.0       # covers: deepseek, openai, gemini (OpenAI-compat)
+langchain-anthropic>=0.3.0    # covers: anthropic claude
+# google-generativeai for tools.py (Gemini fallback for dependency parsing)
 google-generativeai==0.8.3
 slack-bolt==1.21.3
 aiohttp==3.11.11
 httpx==0.28.0
 python-multipart==0.0.12
+cwe2==3.0.0
+detect-secrets==1.5.0
+pyyaml==6.0.2

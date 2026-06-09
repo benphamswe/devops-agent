@@ -1,0 +1,175 @@
+"""
+LangGraph multi-agent graph.
+
+Architecture:
+  START → router_node → [AnalysisAgent | RemediationAgent | AuditAgent] → END
+
+Each specialist is a compiled ReAct subgraph (create_react_agent) with:
+  - focused system prompt
+  - restricted tool set
+  - max_iterations cap
+
+Router uses keyword matching (zero API calls, no quota cost).
+"""
+from __future__ import annotations
+
+import logging
+
+import re
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.prebuilt import create_react_agent
+
+from ..llm.factory import get_llm
+from .lc_tools import ANALYSIS_TOOLS, AUDIT_TOOLS, REMEDIATION_TOOLS
+from .state import AgentState
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# System prompts per specialist
+# ---------------------------------------------------------------------------
+
+_ANALYSIS_PROMPT = """Bạn là Security Analysis Agent — chuyên gia phân tích lỗ hổng bảo mật.
+
+Nhiệm vụ: liệt kê, lọc, giải thích findings và cung cấp thống kê.
+- LUÔN gọi tool ngay khi có đủ thông tin, không hỏi lại
+- "giải thích findings" → tool_list_findings() rồi giải thích từng cái
+- "có bao nhiêu lỗi" → tool_get_stats()
+- "finding 5" → tool_get_finding(5)
+- Severity: 🔴 critical · 🟠 high · 🟡 medium · 🟢 low
+- Status: ⏳ pending_review · 🤖 ai_analyzed · ✅ approved · ❌ revoked
+- Trả lời bằng tiếng Việt, dùng emoji Slack
+- Chỉ phân tích. KHÔNG approve/revoke/tạo PR."""
+
+_REMEDIATION_PROMPT = """Bạn là Remediation Agent — chuyên gia tạo GitHub PR fix lỗ hổng.
+
+Quy trình:
+1. Gọi tool_get_finding() để lấy chi tiết
+2. Tóm tắt finding và hỏi xác nhận user: "Tôi sẽ tạo PR fix finding #X — [tên]. Xác nhận?"
+3. Sau xác nhận → gọi tool_create_fix_pr()
+4. Trả về PR URL + mô tả thay đổi
+
+- Trả lời bằng tiếng Việt
+- LUÔN hỏi xác nhận trước tool_create_fix_pr (tạo commit + PR lên GitHub)
+- Chỉ tạo PR. KHÔNG approve/revoke."""
+
+_AUDIT_PROMPT = """Bạn là Audit Agent — chuyên gia quản lý vòng đời phê duyệt lỗ hổng.
+
+Quy trình approve/revoke:
+1. Gọi tool_get_finding() để lấy chi tiết
+2. Tóm tắt finding + hỏi xác nhận + yêu cầu lý do (tối thiểu 20 ký tự)
+3. Sau khi có lý do → gọi tool_approve_finding() hoặc tool_revoke_finding()
+
+- Trả lời bằng tiếng Việt
+- LUÔN hỏi xác nhận + lý do trước khi thực hiện (không bao giờ tự ý)
+- Nhắc user nếu lý do quá ngắn (< 20 ký tự)
+- Chỉ xử lý approve/revoke. KHÔNG tạo PR."""
+
+# ---------------------------------------------------------------------------
+# Keyword router — zero API calls, deterministic, no quota cost
+# ---------------------------------------------------------------------------
+
+_REMEDIATION_KW = re.compile(
+    r"(tạo pr|tạo pull|fix pr|create pr|vá lỗi|patch|bump|update.*package|fix.*finding|sửa.*finding)",
+    re.IGNORECASE,
+)
+_AUDIT_KW = re.compile(
+    r"(approve|revoke|phê duyệt|duyệt|thu hồi|chấp thuận)",
+    re.IGNORECASE,
+)
+
+
+def _classify_intent(text: str) -> str:
+    if _REMEDIATION_KW.search(text):
+        return "remediation"
+    if _AUDIT_KW.search(text):
+        return "audit"
+    return "analysis"
+
+# ---------------------------------------------------------------------------
+# Specialist subgraphs (ReAct agents)
+# ---------------------------------------------------------------------------
+
+analysis_subgraph = create_react_agent(
+    model=get_llm(),
+    tools=ANALYSIS_TOOLS,
+    prompt=_ANALYSIS_PROMPT,
+
+)
+
+remediation_subgraph = create_react_agent(
+    model=get_llm(),
+    tools=REMEDIATION_TOOLS,
+    prompt=_REMEDIATION_PROMPT,
+
+)
+
+audit_subgraph = create_react_agent(
+    model=get_llm(),
+    tools=AUDIT_TOOLS,
+    prompt=_AUDIT_PROMPT,
+
+)
+
+# ---------------------------------------------------------------------------
+# Router
+# ---------------------------------------------------------------------------
+
+async def router_node(state: AgentState) -> dict:
+    """Route intent using keyword matching — no API call, no quota cost."""
+    last_msg = state["messages"][-1].content if state["messages"] else ""
+    intent = _classify_intent(last_msg)
+    logger.info("Router: intent=%r for message=%r", intent, last_msg[:80])
+    return {"next": intent}
+
+
+# ---------------------------------------------------------------------------
+# Supervisor graph
+# ---------------------------------------------------------------------------
+
+# Wrapper nodes — subgraphs use MessagesState internally; parent uses AgentState
+async def _call_subgraph(subgraph, state: AgentState, config) -> dict:
+    result = await subgraph.ainvoke({"messages": state["messages"]}, config=config)
+    return {"messages": result["messages"]}
+
+
+async def analysis_node(state: AgentState, config) -> dict:
+    return await _call_subgraph(analysis_subgraph, state, config)
+
+
+async def remediation_node(state: AgentState, config) -> dict:
+    return await _call_subgraph(remediation_subgraph, state, config)
+
+
+async def audit_node(state: AgentState, config) -> dict:
+    return await _call_subgraph(audit_subgraph, state, config)
+
+
+def _build() -> object:
+    workflow = StateGraph(AgentState)
+
+    workflow.add_node("router", router_node)
+    workflow.add_node("analysis", analysis_node)
+    workflow.add_node("remediation", remediation_node)
+    workflow.add_node("audit", audit_node)
+
+    workflow.add_edge(START, "router")
+    workflow.add_conditional_edges(
+        "router",
+        lambda state: state.get("next", "analysis"),
+        {
+            "analysis": "analysis",
+            "remediation": "remediation",
+            "audit": "audit",
+        },
+    )
+    workflow.add_edge("analysis", END)
+    workflow.add_edge("remediation", END)
+    workflow.add_edge("audit", END)
+
+    return workflow.compile()
+
+
+graph = _build()

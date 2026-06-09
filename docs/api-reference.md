@@ -10,9 +10,6 @@ Interactive docs: `http://localhost:8000/docs` (Swagger UI)
 
 ### GET /health
 
-Kiểm tra server đang chạy.
-
-**Response**
 ```json
 {"status": "ok"}
 ```
@@ -27,7 +24,7 @@ Nhận event từ GitHub Actions sau khi CI scan xong. Kick off artifact process
 
 **Headers**
 ```
-X-Webhook-Token: <CI_WEBHOOK_TOKEN>   (bắt buộc nếu CI_WEBHOOK_TOKEN được set)
+X-Webhook-Token: <CI_WEBHOOK_TOKEN>
 Content-Type: application/json
 ```
 
@@ -48,21 +45,17 @@ Content-Type: application/json
 {"accepted": true, "run_id": 27149107149}
 ```
 
-**Sau khi nhận webhook**, agent sẽ background:
-1. Gọi GitHub API lấy danh sách artifacts của `run_id`
-2. Download + unzip SARIF/JSON files
-3. Parse → dedup → lưu PostgreSQL
-4. Notify Slack kênh `SLACK_NOTIFY_CHANNEL` cho mỗi critical/high finding mới
+**Background pipeline sau khi nhận:**
+```
+GitHub API → artifacts list → download → Normalizer → Enricher → Guardrails L3
+  → Dedup → PostgreSQL → Slack notify (critical/high)
+```
 
 ---
 
 ## Findings
 
 ### GET /findings/
-
-Lấy danh sách findings, có filter.
-
-**Query params**
 
 | Param | Type | Mô tả |
 |---|---|---|
@@ -75,14 +68,15 @@ Lấy danh sách findings, có filter.
 [
   {
     "id": 81,
-    "rule_id": "CVE-2026-33151",
+    "rule_id": "CVE-2024-33151",
     "tool": "Trivy",
     "severity": "high",
-    "message": "Package: socket.io-parser\nInstalled Version: 4.2.5\n...",
+    "message": "Package: socket.io-parser\nInstalled Version: 4.2.5",
     "file_path": "usr/local/lib/node_modules/...",
     "line_number": null,
-    "cwe_id": null,
-    "cvss_score": null,
+    "cwe_id": "CWE-1104",
+    "cvss_score": 7.5,
+    "owasp_category": "A06:2021 - Vulnerable and Outdated Components",
     "status": "pending_review",
     "github_run_id": "27149107149",
     "ai_explanation": null,
@@ -93,9 +87,7 @@ Lấy danh sách findings, có filter.
 
 ### GET /findings/{id}
 
-Lấy chi tiết một finding.
-
-**Response** `200 OK` — cùng schema với list, `404` nếu không tìm thấy.
+`200 OK` — cùng schema với list, `404` nếu không tìm thấy.
 
 ---
 
@@ -103,35 +95,27 @@ Lấy chi tiết một finding.
 
 ### /findings [severity]
 
-Liệt kê findings đang `pending_review`.
-
 ```
-/findings          → tất cả pending
+/findings          → tất cả pending_review
 /findings high     → chỉ high severity
 /findings critical → chỉ critical
 ```
 
 ### /explain \<id\>
 
-Gọi Gemini phân tích finding, trả về giải thích + hướng dẫn fix bằng tiếng Việt.
+Gọi Gemini phân tích finding, trả kết quả tiếng Việt: giải thích lỗ hổng, tác động, remediation diff.
 
 ```
 /explain 81
 ```
 
-Output gồm: giải thích lỗ hổng, tác động, hướng khắc phục, remediation diff (nếu có), confidence level.
-
 ### /approve \<id\> \<reason\>
 
-Approve finding. `reason` tối thiểu 20 ký tự.
-
 ```
-/approve 81 Đã kiểm tra và xác nhận không ảnh hưởng đến production
+/approve 81 Đã kiểm tra xác nhận không ảnh hưởng production
 ```
 
 ### /revoke \<id\> \<reason\>
-
-Revoke finding đã approved.
 
 ```
 /revoke 81 Phát hiện vẫn còn lỗ hổng trong branch mới
@@ -139,41 +123,44 @@ Revoke finding đã approved.
 
 ### /secstats
 
-Dashboard tổng quan: tổng findings, phân loại theo severity và status.
+Tổng quan: tổng findings, phân loại theo severity và status.
 
 ---
 
 ## Slack Agent (free-text)
 
-Mention bot hoặc nhắn DM để dùng AI agent với tool use.
+Mention bot, nhắn DM, hoặc reply trong thread.
 
-**Trong channel** — cần tag:
 ```
-@devsec-agent liệt kê các finding critical
+@devsec-agent liệt kê findings critical
 @devsec-agent tạo PR fix finding 81
-@devsec-agent có bao nhiêu lỗi chưa review?
-```
+@devsec-agent approve finding 5, lý do: đã xác nhận false positive
 
-**Trong thread** — không cần tag (bot tự reply theo context):
-```
-giải thích finding này chi tiết hơn
+# Trong thread — không cần tag
 tạo PR fix đi
-approve luôn nhé, lý do: đã xác nhận không ảnh hưởng production environment
+giải thích chi tiết hơn
 ```
 
-**DM** — nhắn thẳng, không cần tag.
+### Router Logic (keyword matching)
+
+| Pattern trong message | Agent được chọn |
+|---|---|
+| `tạo pr` · `fix` · `patch` · `bump` · `vá lỗi` | `RemediationAgent` |
+| `approve` · `revoke` · `duyệt` · `phê duyệt` · `thu hồi` | `AuditAgent` |
+| Mọi thứ khác | `AnalysisAgent` |
+
+Router dùng regex, **không tốn API call**.
 
 ### Agent Tools
 
-Agent tự quyết định gọi tool nào dựa trên ý định user:
-
-| Ý định | Tool được gọi |
-|---|---|
-| "có bao nhiêu lỗi" | `get_stats()` |
-| "liệt kê findings high" | `list_findings(severity="high")` |
-| "giải thích finding 5" | `get_finding(5)` |
-| "approve finding 5" | hỏi confirm → `approve_finding(5, reason, user)` |
-| "tạo PR fix finding 81" | hỏi confirm → `create_fix_pr(81)` |
+| Tool | Agent | Confirm? | Mô tả |
+|---|---|---|---|
+| `list_findings(severity, status, limit)` | Analysis | Không | Lọc findings từ DB |
+| `get_finding(finding_id)` | All | Không | Chi tiết 1 finding |
+| `get_stats()` | Analysis | Không | Thống kê tổng hợp |
+| `approve_finding(id, reason)` | Audit | **Có** | Approve + audit trail |
+| `revoke_finding(id, reason)` | Audit | **Có** | Revoke approval |
+| `create_fix_pr(finding_id)` | Remediation | **Có** | Tạo GitHub PR fix |
 
 ---
 
@@ -184,10 +171,10 @@ Agent tự quyết định gọi tool nào dựa trên ý định user:
 ```
 1. Parse package name + fixed version từ finding message (regex)
    Fallback: Gemini extract nếu regex không match
-2. Tìm package.json theo thứ tự: be/ → fe/ → root
-3. Bump version trong dependencies hoặc devDependencies
+2. Tìm package.json: be/ → fe/ → root
+3. Bump version trong dependencies / devDependencies
 4. git commit: "fix(deps): bump {pkg} to {version} (#{id} {rule_id})"
-5. Tạo PR với title + body đầy đủ
+5. Create PR
 ```
 
 ### Code Finding (Semgrep / CodeQL)
@@ -196,12 +183,32 @@ Agent tự quyết định gọi tool nào dựa trên ý định user:
 1. Fetch file content từ GitHub API
 2. Gemini generate fixed_content + description
 3. git commit: "fix(security): {rule_id} at line {n} (finding #{id})"
-4. Tạo PR
+4. Create PR
 ```
 
-### Branch naming convention
+### Branch naming
 
 ```
 fix/devsec-{finding_id}-{rule_id_slug}
-# Ví dụ: fix/devsec-81-cve-2026-33151
+# Ví dụ: fix/devsec-81-cve-2024-33151
 ```
+
+---
+
+## LLM Provider API
+
+Đổi provider không cần restart toàn bộ stack — chỉ cần:
+
+```bash
+# Trong .env
+LLM_PROVIDER=anthropic   # deepseek | gemini | openai | anthropic
+
+docker compose restart app
+```
+
+| Provider | Model mặc định | Base URL |
+|---|---|---|
+| `deepseek` | `deepseek-chat` | `api.deepseek.com` |
+| `gemini` | `gemini-2.5-flash` | `generativelanguage.googleapis.com/v1beta/openai/` |
+| `openai` | `gpt-4o` | OpenAI default |
+| `anthropic` | `claude-opus-4-8` | Anthropic default |

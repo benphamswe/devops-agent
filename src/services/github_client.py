@@ -22,6 +22,19 @@ def _headers() -> dict:
     }
 
 
+async def list_workflow_runs(workflow_name: str = "", branch: str = "main", per_page: int = 20) -> list[dict]:
+    """List recent workflow runs. Filter by workflow_name if provided."""
+    url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/actions/runs"
+    params: dict = {"per_page": per_page, "branch": branch}
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.get(url, headers=_headers(), params=params)
+        resp.raise_for_status()
+        runs = resp.json().get("workflow_runs", [])
+    if workflow_name:
+        runs = [r for r in runs if r.get("name") == workflow_name or r.get("workflow_id") == workflow_name]
+    return runs
+
+
 async def list_artifacts(run_id: int | str) -> list[dict]:
     url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/actions/runs/{run_id}/artifacts"
     async with httpx.AsyncClient(timeout=30) as client:
