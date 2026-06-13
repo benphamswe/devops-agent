@@ -21,7 +21,7 @@ _MAX_FETCH_CHARS = 8000  # cap page text so it does not blow up the LLM context
 class LangChainWebResearchGateway(WebResearchGateway):
     def __init__(self) -> None:
         # output_format="list" -> ainvoke returns list[{title, link, snippet}]
-        self._search = DuckDuckGoSearchResults(output_format="list", num_results=8)
+        self._search = DuckDuckGoSearchResults(output_format="list", num_results=5)
         self._get = RequestsGetTool(
             requests_wrapper=TextRequestsWrapper(headers={"User-Agent": "DevSecAgent/0.1"}),
             allow_dangerous_requests=True,

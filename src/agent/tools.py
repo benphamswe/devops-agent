@@ -6,7 +6,7 @@ import json
 import re
 from datetime import datetime, timezone
 
-import google.generativeai as genai
+from google import genai
 from sqlalchemy import select
 
 from ..core.config import settings
@@ -14,8 +14,24 @@ from ..core.db import AsyncSessionLocal
 from ..models.entities import Finding
 from ..services import github_client as gh
 
-genai.configure(api_key=settings.gemini_api_key)
-_model = genai.GenerativeModel(settings.gemini_model)
+_client: genai.Client | None = None
+
+
+def _gemini_client() -> genai.Client:
+    """Lazily build the google-genai client so importing this module never
+    requires a Gemini key (Gemini is only a fallback for dependency parsing)."""
+    global _client
+    if _client is None:
+        _client = genai.Client(api_key=settings.gemini_api_key or None)
+    return _client
+
+
+async def _gemini_generate(prompt: str) -> str:
+    """Run a one-shot Gemini completion and return its text."""
+    resp = await _gemini_client().aio.models.generate_content(
+        model=settings.gemini_model, contents=prompt
+    )
+    return (resp.text or "").strip()
 
 # --- Tool implementations ---
 
@@ -135,8 +151,7 @@ async def _fix_dependency(f: Finding, branch: str, finding_dict: dict) -> dict:
 Return JSON only: {{"package": "name", "fixed_version": "x.y.z"}}
 Message: {msg[:500]}"""
         try:
-            resp = await _model.generate_content_async(prompt)
-            raw = resp.text.strip().lstrip("```json").rstrip("```").strip()
+            raw = (await _gemini_generate(prompt)).lstrip("```json").rstrip("```").strip()
             data = json.loads(raw)
             pkg_name = data.get("package", "")
             fixed_ver = data.get("fixed_version", "")
@@ -207,8 +222,7 @@ Trả về JSON: {{"fixed_content": "<toàn bộ nội dung file sau khi fix>", 
 Chỉ fix đúng lỗ hổng, không thay đổi logic khác."""
 
     try:
-        resp = await _model.generate_content_async(prompt)
-        raw = resp.text.strip().lstrip("```json").rstrip("```").strip()
+        raw = (await _gemini_generate(prompt)).lstrip("```json").rstrip("```").strip()
         data = json.loads(raw)
         fixed_content = data.get("fixed_content", "")
         description = data.get("description", "AI-generated fix")

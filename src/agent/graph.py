@@ -38,8 +38,11 @@ Nhiệm vụ: liệt kê, lọc, giải thích findings và cung cấp thống k
 - "giải thích findings" → tool_list_findings() rồi giải thích từng cái
 - "có bao nhiêu lỗi" → tool_get_stats()
 - "finding 5" → tool_get_finding(5)
-- Cần thông tin CVE/advisory ngoài DB → tool_search_web(query), rồi tool_fetch_url(url) để đọc chi tiết
-- Chỉ tra web khi finding thiếu ngữ cảnh; trích nguồn (URL) khi dùng thông tin tra được
+- Tra web (chỉ khi finding thiếu ngữ cảnh) — QUY TẮC BẮT BUỘC:
+  * Tối đa 1 lần tool_search_web cho mỗi câu hỏi
+  * Tối đa 1 lần tool_fetch_url (chỉ URL hữu ích nhất trong kết quả search)
+  * Sau khi có kết quả, PHẢI tổng hợp và trả lời NGAY — tuyệt đối không tra/fetch lặp lại
+  * Trích nguồn (URL) khi dùng thông tin tra được
 - Severity: 🔴 critical · 🟠 high · 🟡 medium · 🟢 low
 - Status: ⏳ pending_review · 🤖 ai_analyzed · ✅ approved · ❌ revoked
 - Trả lời bằng tiếng Việt, dùng emoji Slack
@@ -49,7 +52,7 @@ _REMEDIATION_PROMPT = """Bạn là Remediation Agent — chuyên gia tạo GitHu
 
 Quy trình:
 1. Gọi tool_get_finding() để lấy chi tiết
-2. (Tùy chọn) tool_search_web() để xác minh phiên bản đã vá / cách fix đúng
+2. (Tùy chọn) tool_search_web() TỐI ĐA 1 lần để xác minh phiên bản đã vá / cách fix; không tra lặp lại
 3. Tóm tắt finding và hỏi xác nhận user: "Tôi sẽ tạo PR fix finding #X — [tên]. Xác nhận?"
 4. Sau xác nhận → gọi tool_create_fix_pr()
 5. Trả về PR URL + mô tả thay đổi
@@ -145,9 +148,17 @@ async def router_node(state: AgentState) -> dict:
 # Supervisor graph
 # ---------------------------------------------------------------------------
 
+# ReAct loop budget per specialist. A focused query needs only a few cycles
+# (e.g. list/get + at most one web search + one fetch + answer). Capping here makes
+# a runaway tool loop fail fast instead of burning the default 25 steps.
+_SUBGRAPH_RECURSION_LIMIT = 15
+
+
 # Wrapper nodes — subgraphs use MessagesState internally; parent uses AgentState
 async def _call_subgraph(subgraph, state: AgentState, config) -> dict:
-    result = await subgraph.ainvoke({"messages": state["messages"]}, config=config)
+    cfg = dict(config or {})
+    cfg["recursion_limit"] = _SUBGRAPH_RECURSION_LIMIT
+    result = await subgraph.ainvoke({"messages": state["messages"]}, config=cfg)
     return {"messages": result["messages"]}
 
 

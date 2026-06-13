@@ -5,7 +5,7 @@ Not the agent loop; this is a single-turn analysis call.
 import json
 import logging
 
-import google.generativeai as genai
+from google import genai
 
 from ..core.config import settings
 from ..core.db import AsyncSessionLocal
@@ -13,8 +13,15 @@ from ..models.entities import Finding
 
 logger = logging.getLogger(__name__)
 
-genai.configure(api_key=settings.gemini_api_key)
-_model = genai.GenerativeModel(settings.gemini_model)
+_client: genai.Client | None = None
+
+
+def _gemini_client() -> genai.Client:
+    """Lazily build the google-genai client so import never requires a Gemini key."""
+    global _client
+    if _client is None:
+        _client = genai.Client(api_key=settings.gemini_api_key or None)
+    return _client
 
 EXPLAIN_PROMPT = """Phân tích lỗ hổng bảo mật sau và trả về JSON với các trường:
 - explanation: giải thích lỗ hổng bằng tiếng Việt (2-3 câu)
@@ -47,8 +54,10 @@ async def explain_finding(finding_id: int) -> str:
         }, ensure_ascii=False))
 
         try:
-            response = await _model.generate_content_async(prompt)
-            raw = response.text.strip().lstrip("```json").rstrip("```").strip()
+            response = await _gemini_client().aio.models.generate_content(
+                model=settings.gemini_model, contents=prompt
+            )
+            raw = (response.text or "").strip().lstrip("```json").rstrip("```").strip()
             analysis = json.loads(raw)
         except Exception:
             logger.exception("Gemini explain failed for finding %s", finding_id)

@@ -1,26 +1,26 @@
-fastapi==0.115.5
-uvicorn[standard]==0.32.1
-pydantic==2.10.3
-pydantic-settings==2.6.1
-sqlalchemy==2.0.36
-asyncpg==0.30.0
-greenlet==3.1.1
-alembic==1.14.0
-# LangGraph multi-agent framework
-langgraph>=0.2.0
-langchain-core>=0.3.0
+fastapi==0.136.3
+uvicorn[standard]==0.49.0
+pydantic==2.13.4
+pydantic-settings==2.14.1
+sqlalchemy==2.0.50
+asyncpg==0.31.0
+greenlet==3.5.1
+alembic==1.18.4
+# LangGraph multi-agent framework (1.x)
+langgraph==1.2.5
+langchain-core==1.4.7
 # LLM providers — thêm provider mới: pip install langchain-<name>
-langchain-openai>=0.3.0       # covers: deepseek, openai, gemini (OpenAI-compat)
-langchain-anthropic>=0.3.0    # covers: anthropic claude
-# google-generativeai for tools.py (Gemini fallback for dependency parsing)
-google-generativeai==0.8.3
+langchain-openai==1.3.2       # covers: deepseek, openai, gemini (OpenAI-compat)
+langchain-anthropic==1.4.6    # covers: anthropic claude
+# google-genai for tools.py (Gemini fallback for dependency parsing)
+google-genai==2.8.0
 # Built-in agent tools: web research (DuckDuckGo search + Requests fetch)
-langchain-community>=0.3.0
-duckduckgo-search>=6.3.0
-slack-bolt==1.21.3
-aiohttp==3.11.11
-httpx==0.28.0
-python-multipart==0.0.12
+langchain-community==0.4.2
+ddgs==9.14.4
+slack-bolt==1.28.0
+aiohttp==3.14.1
+httpx==0.28.1
+python-multipart==0.0.32
 cwe2==3.0.0
 detect-secrets==1.5.0
-pyyaml==6.0.2
+pyyaml==6.0.3
