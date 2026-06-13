@@ -195,6 +195,50 @@ fix/devsec-{finding_id}-{rule_id_slug}
 
 ---
 
+## GitHub PR Webhook
+
+### POST /webhook/github
+
+Nhận sự kiện `pull_request` từ GitHub khi PR được mở, cập nhật, hoặc reopen. Tự động chạy security review và post comment lên PR.
+
+**Headers**
+```
+X-GitHub-Event: pull_request
+X-Hub-Signature-256: sha256=<HMAC-SHA256>
+Content-Type: application/json
+```
+
+**Kích hoạt khi action:** `opened` · `synchronize` · `reopened`
+
+**Response** `202 Accepted` (ngay lập tức, review chạy background)
+```json
+{"accepted": true, "event": "pull_request", "action": "opened"}
+```
+
+**Background flow:**
+```
+get_pr_files(pr_number)
+  → query findings WHERE file_path IN (changed_files) AND status IN (pending_review, ai_analyzed)
+  → LLM generate review comment (tiếng Việt)
+  → post_pr_comment(pr_number, comment_body)
+```
+
+**Cấu hình GitHub webhook:**
+```
+repo → Settings → Webhooks → Add webhook
+  Payload URL:  https://<server>/webhook/github
+  Content type: application/json
+  Secret:       <GITHUB_WEBHOOK_SECRET>   ← same value as in .env
+  Events:       Pull requests
+```
+
+**Biến môi trường:**
+```env
+GITHUB_WEBHOOK_SECRET=<40-char hex>   # để trống = bỏ qua verify (dev only)
+```
+
+---
+
 ## LLM Provider API
 
 Đổi provider không cần restart toàn bộ stack — chỉ cần:

@@ -39,6 +39,7 @@ class Settings(BaseSettings):
 
     # Webhook auth
     ci_webhook_token: str = ""
+    github_webhook_secret: str = ""   # HMAC-SHA256 secret for GitHub PR webhooks
 
     # Poller
     polling_interval_seconds: int = 300

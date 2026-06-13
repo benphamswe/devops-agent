@@ -7,6 +7,8 @@ RunnableConfig.configurable (set when invoking the graph).
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from ..services.web_research import LangChainWebResearchGateway
+from ..usecases.research import FetchUrlUseCase, SearchWebUseCase
 from .tools import (
     approve_finding,
     create_fix_pr,
@@ -15,6 +17,11 @@ from .tools import (
     list_findings,
     revoke_finding,
 )
+
+# Wire web-research use cases over the LangChain built-in tool adapter (one instance).
+_web_gateway = LangChainWebResearchGateway()
+_search_web = SearchWebUseCase(_web_gateway)
+_fetch_url = FetchUrlUseCase(_web_gateway)
 
 
 @tool
@@ -73,7 +80,33 @@ async def tool_create_fix_pr(finding_id: int, config: RunnableConfig) -> dict:
     return await create_fix_pr(finding_id, requested_by=user_id)
 
 
+@tool
+async def tool_search_web(query: str, max_results: int = 5) -> list[dict]:
+    """Search the web for security knowledge not in the local DB: CVE details,
+    vendor advisories, fixed/patched versions, exploit or PoC info, remediation
+    guidance. Returns a list of {title, url, snippet}."""
+    results = await _search_web.execute(query, max_results)
+    return [r.model_dump() for r in results]
+
+
+@tool
+async def tool_fetch_url(url: str) -> str:
+    """Fetch the text content of a security page by URL (e.g. NVD, GitHub Security
+    Advisory, vendor bulletin) to read details. Only public http/https URLs are
+    allowed; internal/private addresses are rejected."""
+    try:
+        return await _fetch_url.execute(url)
+    except ValueError as e:
+        return f"Không thể tải URL: {e}"
+
+
 # Tool sets per specialist agent
-ANALYSIS_TOOLS = [tool_list_findings, tool_get_finding, tool_get_stats]
-REMEDIATION_TOOLS = [tool_get_finding, tool_create_fix_pr]
+ANALYSIS_TOOLS = [
+    tool_list_findings,
+    tool_get_finding,
+    tool_get_stats,
+    tool_search_web,
+    tool_fetch_url,
+]
+REMEDIATION_TOOLS = [tool_get_finding, tool_search_web, tool_create_fix_pr]
 AUDIT_TOOLS = [tool_get_finding, tool_approve_finding, tool_revoke_finding]

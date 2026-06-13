@@ -7,16 +7,16 @@ Architecture:
 Each specialist is a compiled ReAct subgraph (create_react_agent) with:
   - focused system prompt
   - restricted tool set
-  - max_iterations cap
 
 Router uses keyword matching (zero API calls, no quota cost).
+Checkpointing via MemorySaver — each Slack thread has its own conversation memory.
 """
 from __future__ import annotations
 
 import logging
-
 import re
 
+from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import create_react_agent
 
@@ -38,6 +38,8 @@ Nhiệm vụ: liệt kê, lọc, giải thích findings và cung cấp thống k
 - "giải thích findings" → tool_list_findings() rồi giải thích từng cái
 - "có bao nhiêu lỗi" → tool_get_stats()
 - "finding 5" → tool_get_finding(5)
+- Cần thông tin CVE/advisory ngoài DB → tool_search_web(query), rồi tool_fetch_url(url) để đọc chi tiết
+- Chỉ tra web khi finding thiếu ngữ cảnh; trích nguồn (URL) khi dùng thông tin tra được
 - Severity: 🔴 critical · 🟠 high · 🟡 medium · 🟢 low
 - Status: ⏳ pending_review · 🤖 ai_analyzed · ✅ approved · ❌ revoked
 - Trả lời bằng tiếng Việt, dùng emoji Slack
@@ -47,9 +49,10 @@ _REMEDIATION_PROMPT = """Bạn là Remediation Agent — chuyên gia tạo GitHu
 
 Quy trình:
 1. Gọi tool_get_finding() để lấy chi tiết
-2. Tóm tắt finding và hỏi xác nhận user: "Tôi sẽ tạo PR fix finding #X — [tên]. Xác nhận?"
-3. Sau xác nhận → gọi tool_create_fix_pr()
-4. Trả về PR URL + mô tả thay đổi
+2. (Tùy chọn) tool_search_web() để xác minh phiên bản đã vá / cách fix đúng
+3. Tóm tắt finding và hỏi xác nhận user: "Tôi sẽ tạo PR fix finding #X — [tên]. Xác nhận?"
+4. Sau xác nhận → gọi tool_create_fix_pr()
+5. Trả về PR URL + mô tả thay đổi
 
 - Trả lời bằng tiếng Việt
 - LUÔN hỏi xác nhận trước tool_create_fix_pr (tạo commit + PR lên GitHub)
@@ -72,16 +75,30 @@ Quy trình approve/revoke:
 # ---------------------------------------------------------------------------
 
 _REMEDIATION_KW = re.compile(
-    r"(tạo pr|tạo pull|fix pr|create pr|vá lỗi|patch|bump|update.*package|fix.*finding|sửa.*finding)",
-    re.IGNORECASE,
+    r"(tạo\s*(thử\s*)?pr|tạo\s*(thử\s*)?pull|fix\s*pr|create\s*pr|vá\s*lỗi|patch|bump|update.*package|fix.*finding|sửa.*finding|tạo.*fix)",
+    re.IGNORECASE | re.UNICODE,
 )
 _AUDIT_KW = re.compile(
     r"(approve|revoke|phê duyệt|duyệt|thu hồi|chấp thuận)",
-    re.IGNORECASE,
+    re.IGNORECASE | re.UNICODE,
+)
+# Short affirmations — route based on conversation history instead of keyword matching
+_AFFIRMATION = re.compile(
+    r"^(confirm|yes|ok|được|đồng\s*ý|xác\s*nhận|ừ|oke|sure|có|tiến\s*hành|làm\s*đi|đi\s*thôi|go|proceed|tiếp tục)\s*[!.]*$",
+    re.IGNORECASE | re.UNICODE,
 )
 
 
-def _classify_intent(text: str) -> str:
+def _classify_intent(text: str, history: list | None = None) -> str:
+    # Short affirmation — look back through history to find the active intent
+    if _AFFIRMATION.match(text.strip()) and history:
+        for msg in reversed(history[:-1]):
+            content = getattr(msg, "content", "") or ""
+            if _REMEDIATION_KW.search(content):
+                return "remediation"
+            if _AUDIT_KW.search(content):
+                return "audit"
+
     if _REMEDIATION_KW.search(text):
         return "remediation"
     if _AUDIT_KW.search(text):
@@ -96,7 +113,6 @@ analysis_subgraph = create_react_agent(
     model=get_llm(),
     tools=ANALYSIS_TOOLS,
     prompt=_ANALYSIS_PROMPT,
-
 )
 
 remediation_subgraph = create_react_agent(
@@ -120,7 +136,7 @@ audit_subgraph = create_react_agent(
 async def router_node(state: AgentState) -> dict:
     """Route intent using keyword matching — no API call, no quota cost."""
     last_msg = state["messages"][-1].content if state["messages"] else ""
-    intent = _classify_intent(last_msg)
+    intent = _classify_intent(last_msg, history=state.get("messages", []))
     logger.info("Router: intent=%r for message=%r", intent, last_msg[:80])
     return {"next": intent}
 
@@ -147,6 +163,9 @@ async def audit_node(state: AgentState, config) -> dict:
     return await _call_subgraph(audit_subgraph, state, config)
 
 
+_checkpointer = MemorySaver()
+
+
 def _build() -> object:
     workflow = StateGraph(AgentState)
 
@@ -169,7 +188,7 @@ def _build() -> object:
     workflow.add_edge("remediation", END)
     workflow.add_edge("audit", END)
 
-    return workflow.compile()
+    return workflow.compile(checkpointer=_checkpointer)
 
 
 graph = _build()

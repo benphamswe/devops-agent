@@ -27,8 +27,10 @@ def register_events(app: AsyncApp):
         # Show typing indicator
         await client.reactions_add(channel=event["channel"], timestamp=event["ts"], name="thinking_face")
 
+        # thread_id = channel:ts so each thread has separate conversation memory
+        thread_id = f"{event['channel']}:{event['ts']}"
         try:
-            reply = await agent.run(clean, user_id=user_id)
+            reply = await agent.run(clean, user_id=user_id, thread_id=thread_id)
         except Exception:
             logger.exception("Agent error")
             reply = "❌ Agent gặp lỗi. Vui lòng thử lại."
@@ -61,8 +63,11 @@ def register_events(app: AsyncApp):
             return
 
         await client.reactions_add(channel=event["channel"], timestamp=event["ts"], name="thinking_face")
+        # Threads share memory: use thread root ts as thread_id; DMs use channel (= user)
+        root_ts = thread_ts or event["ts"]
+        thread_id = f"{event['channel']}:{root_ts}"
         try:
-            reply = await agent.run(text, user_id=user_id)
+            reply = await agent.run(text, user_id=user_id, thread_id=thread_id)
         except Exception:
             logger.exception("Agent message error")
             reply = "❌ Agent gặp lỗi. Vui lòng thử lại."
@@ -70,7 +75,7 @@ def register_events(app: AsyncApp):
             await client.reactions_remove(channel=event["channel"], timestamp=event["ts"], name="thinking_face")
 
         # Reply trong cùng thread
-        await say(reply, thread_ts=thread_ts or event["ts"])
+        await say(reply, thread_ts=root_ts)
 
 
 async def notify_new_finding(app: AsyncApp, finding: dict):

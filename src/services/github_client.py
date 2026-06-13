@@ -108,6 +108,28 @@ async def create_pull_request(title: str, body: str, head: str, base: str) -> st
         return resp.json()["html_url"]
 
 
+async def get_pr_files(pr_number: int, owner: str = "", repo: str = "") -> list[dict]:
+    """Return list of changed files in a PR. Each dict has: filename, status, additions, deletions, patch."""
+    _owner = owner or settings.github_owner
+    _repo = repo or settings.github_repo
+    url = f"{GITHUB_API}/repos/{_owner}/{_repo}/pulls/{pr_number}/files"
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.get(url, headers=_headers(), params={"per_page": 100})
+        resp.raise_for_status()
+        return resp.json()
+
+
+async def post_pr_comment(pr_number: int, body: str, owner: str = "", repo: str = "") -> str:
+    """Post a comment on a PR/issue. Returns the comment HTML URL."""
+    _owner = owner or settings.github_owner
+    _repo = repo or settings.github_repo
+    url = f"{GITHUB_API}/repos/{_owner}/{_repo}/issues/{pr_number}/comments"
+    async with httpx.AsyncClient(timeout=15) as client:
+        resp = await client.post(url, headers=_headers(), json={"body": body})
+        resp.raise_for_status()
+        return resp.json()["html_url"]
+
+
 async def download_artifact_files(artifact: dict) -> list[tuple[str, bytes]]:
     """
     Download a zip artifact and return list of (filename, content) for parseable files.

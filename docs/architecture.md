@@ -9,71 +9,69 @@ DevSec Agent là hệ thống DevSecOps tích hợp AI, nhận findings từ CI/
 ## System Architecture
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│                      Developer Workflow                           │
-│                   git push → GitHub repo                         │
-└─────────────────────────┬────────────────────────────────────────┘
-                          │ trigger
-                          ▼
-┌──────────────────────────────────────────────────────────────────┐
-│              GitHub Actions CI/CD (essay repo)                    │
-│                                                                  │
-│   ┌──────────┐  ┌──────────┐  ┌──────────┐  ┌──────────────┐   │
-│   │  Trivy   │  │ Semgrep  │  │   Snyk   │  │  Gitleaks    │   │
-│   │(fs+image)│  │  (SAST)  │  │  (SCA)   │  │  (secrets)   │   │
-│   └────┬─────┘  └────┬─────┘  └────┬─────┘  └──────┬───────┘   │
-│        └─────────────┴─────────────┴────────────────┘           │
-│                    SARIF / JSON artifacts                        │
-│              POST /webhook/pipeline-complete                     │
-└─────────────────────────┬────────────────────────────────────────┘
-                          │ webhook (+ poller fallback every 5 min)
-                          ▼
-┌──────────────────────────────────────────────────────────────────┐
-│                    DevSec Agent (FastAPI)                         │
-│                                                                  │
-│  Webhook Handler → asyncio background task                       │
-│       ↓                                                          │
-│  GitHub API → Download artifacts (ZIP, 50MB Zip Bomb guard)      │
-│       ↓                                                          │
-│  Normalizer — SARIF / Trivy JSON / DepCheck JSON / SpotBugs XML  │
-│       ↓                                                          │
-│  Enricher  — CWE name · CVSS score · OWASP Top 10 2021          │
-│       ↓                                                          │
-│  Guardrails Layer 3 — scrub PII (email, IP, secrets)             │
-│       ↓                                                          │
-│  Dedup — SHA-256(rule_id | file_path | message[:200])            │
-│       ↓                                                          │
-│  PostgreSQL 17 — INSERT findings                                 │
-│       ↓                                                          │
-│  Slack notify — critical/high → #security-alerts                 │
-│                                                                  │
-│  ┌──────────────────────────────────────────────────────────┐   │
-│  │          LangGraph Multi-Agent System                     │   │
-│  │                                                          │   │
-│  │  Slack message → Guardrails L4 (injection check)         │   │
-│  │       ↓                                                  │   │
-│  │  Router (keyword matching, 0 API call)                   │   │
-│  │       ↓                                                  │   │
-│  │  ┌────────────┐ ┌──────────────────┐ ┌──────────────┐   │   │
-│  │  │AnalysisAgent│ │RemediationAgent  │ │  AuditAgent  │   │   │
-│  │  │list·get·stat│ │get·create_fix_pr │ │get·approve   │   │   │
-│  │  │            │ │                  │ │·revoke       │   │   │
-│  │  └─────┬──────┘ └────────┬─────────┘ └──────┬───────┘   │   │
-│  │        └────────────────┼──────────────────┘            │   │
-│  │                         ↓                                │   │
-│  │              LLM Factory (get_llm())                     │   │
-│  │              LLM_PROVIDER=deepseek|gemini|openai|...     │   │
-│  └──────────────────────────────────────────────────────────┘   │
-│                                                                  │
-│  Slack Interface (Socket Mode — không cần public URL)            │
-│  /findings  /explain  /approve  /revoke  /secstats              │
-└─────────────────────────────────────────────────────────────────┘
-         │                              │ create_fix_pr
+┌─────────────────────────────────┐   ┌─────────────────────────────────┐
+│      Developer Workflow          │   │      Developer mở Pull Request   │
+│    git push → GitHub repo        │   │      GitHub → PR event           │
+└───────────────┬─────────────────┘   └──────────────┬──────────────────┘
+                │ trigger                              │ POST /webhook/github
+                ▼                                      │ X-Hub-Signature-256
+┌───────────────────────────────────┐                 │
+│   GitHub Actions CI/CD            │                 ▼
+│   Trivy · Semgrep · Snyk          │   ┌─────────────────────────────────┐
+│   SARIF / JSON artifacts          │   │      PR Review Bot               │
+│   POST /webhook/pipeline-complete │   │                                 │
+└───────────────┬───────────────────┘   │  1. Verify HMAC-SHA256          │
+                │ + poller fallback     │  2. get_pr_files()              │
+                │   (every 5 min)       │  3. query findings (DB)         │
+                ▼                       │  4. LLM generate review         │
+┌──────────────────────────────────────────────────────────────────────┐  │
+│                    DevSec Agent (FastAPI)                             │  │
+│                                                                      │  │
+│  Webhook Handler → asyncio background task                           │  │
+│       ↓                                                              │  │
+│  GitHub API → Download artifacts (ZIP, 50MB Zip Bomb guard)         │  │
+│       ↓                                                              │  │
+│  Normalizer — SARIF / Trivy JSON / DepCheck JSON / SpotBugs XML     │  │
+│       ↓                                                              │  │
+│  Enricher  — CWE name · CVSS score · OWASP Top 10 2021             │  │
+│       ↓                                                              │  │
+│  Guardrails Layer 3 — scrub PII (email, IP, secrets)                │  │
+│       ↓                                                              │  │
+│  Dedup — SHA-256(rule_id | file_path | message[:200])               │  │
+│       ↓                                                              │  │
+│  PostgreSQL 17 — INSERT findings ←────────────────────────────────────┘
+│       ↓                                                              │
+│  Slack notify — critical/high → #security-alerts                    │
+│                                                                      │
+│  ┌────────────────────────────────────────────────────────────────┐ │
+│  │          LangGraph Multi-Agent System                           │ │
+│  │                                                                │ │
+│  │  Slack message → Guardrails L4 (injection check)               │ │
+│  │       ↓                                                        │ │
+│  │  Keyword Router (regex, 0 API call)                            │ │
+│  │       ↓                                                        │ │
+│  │  ┌───────────────┐ ┌─────────────────┐ ┌──────────────────┐  │ │
+│  │  │ AnalysisAgent │ │RemediationAgent  │ │   AuditAgent     │  │ │
+│  │  │list·get·stats │ │get·create_fix_pr │ │get·approve·revoke│  │ │
+│  │  └───────┬───────┘ └────────┬────────┘ └────────┬─────────┘  │ │
+│  │          └─────────────────┬┴────────────────────┘            │ │
+│  │                            ↓                                   │ │
+│  │              LLM Factory (get_llm())                           │ │
+│  │              LLM_PROVIDER=deepseek|gemini|openai|anthropic     │ │
+│  │                            ↓                                   │ │
+│  │              MemorySaver (conversation memory per thread)      │ │
+│  └────────────────────────────────────────────────────────────────┘ │
+│                                                                      │
+│  Slack Interface (Socket Mode — không cần public URL)                │
+│  /findings  /explain  /approve  /revoke  /secstats                  │
+└────────────────────────────────────────────────────────────────────┘
+         │                              │ create_fix_pr · PR comment
          ▼                              ▼
 ┌────────────────────┐        ┌─────────────────────────┐
 │   PostgreSQL 17    │        │       GitHub API         │
-│ findings + audit   │        │ branch → commit → PR     │
-└────────────────────┘        └─────────────────────────┘
+│ findings + audit   │        │ branch · commit · PR     │
+└────────────────────┘        │ PR review comment        │
+                              └─────────────────────────┘
 ```
 
 ---
@@ -85,7 +83,8 @@ DevSec Agent là hệ thống DevSecOps tích hợp AI, nhận findings từ CI/
 | Endpoint | Method | Mô tả | Auth |
 |---|---|---|---|
 | `/health` | GET | Health check | — |
-| `/webhook/pipeline-complete` | POST | Nhận CI event | `X-Webhook-Token` |
+| `/webhook/pipeline-complete` | POST | Nhận CI event từ GitHub Actions | `X-Webhook-Token` |
+| `/webhook/github` | POST | Nhận PR events từ GitHub webhooks | HMAC-SHA256 |
 | `/findings/` | GET | List findings | — |
 | `/findings/{id}` | GET | Get finding detail | — |
 
@@ -119,15 +118,25 @@ list_artifacts(run_id)
 ```
 Slack message
     ↓ Guardrail L4
-Router (keyword regex, 0 API call)
-    ├── "tạo pr / fix / patch"  → RemediationAgent
-    ├── "approve / revoke / duyệt" → AuditAgent
-    └── (default)               → AnalysisAgent
+Keyword Router (regex, 0 API call)
+    ├── "tạo pr / tạo thử pr / fix / patch"  → RemediationAgent
+    ├── "approve / revoke / duyệt"            → AuditAgent
+    └── (default)                             → AnalysisAgent
             ↓
     LangGraph ReAct subgraph (create_react_agent)
-    Gemini/DeepSeek → tool_calls → ToolNode → FunctionResponse → loop
+    LLM → tool_calls → ToolNode → FunctionResponse → loop
             ↓
-    Slack reply
+    MemorySaver — lưu conversation state theo thread_id
+    thread_id = "{slack_channel}:{thread_ts}"
+            ↓
+    Slack reply (agent nhớ context từ các tin nhắn trước trong cùng thread)
+```
+
+**Conversation Memory**: Mỗi Slack thread có `thread_id` riêng. LangGraph `MemorySaver` lưu toàn bộ message history. Developer có thể follow-up tự nhiên:
+```
+[msg 1] "liệt kê findings critical"   → agent trả về list
+[msg 2] "giải thích cái đầu tiên"     → agent nhớ context, giải thích finding #1
+[msg 3] "tạo PR fix nó đi"           → agent biết "nó" là finding #1
 ```
 
 #### Agent Specs
@@ -161,6 +170,19 @@ Fallback khi webhook miss. Poll GitHub mỗi `POLLING_INTERVAL_SECONDS` (default
 - Query `MAX(github_run_id)` từ DB → chỉ xử lý runs mới hơn
 - Filter `conclusion in (success, failure)` — skip in_progress/cancelled
 - Dedup trong processor đảm bảo không lưu trùng dù webhook đã xử lý
+
+### PR Review Bot (`src/services/pr_reviewer.py`)
+
+Tự động review bảo mật khi developer mở Pull Request:
+1. Nhận webhook `pull_request` event từ GitHub (verified HMAC-SHA256)
+2. Gọi GitHub API lấy danh sách files thay đổi
+3. Query DB tìm findings khớp với file paths đó
+4. LLM generate review comment tiếng Việt
+5. Post comment lên PR qua GitHub API
+
+Không cần chạy scan mới — tận dụng findings đã có trong DB từ CI trước đó. Phản hồi trong < 30 giây.
+
+Xem chi tiết: [pr-review-bot.md](./pr-review-bot.md)
 
 ### Enricher (`src/services/enricher.py`)
 

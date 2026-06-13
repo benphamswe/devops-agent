@@ -133,12 +133,13 @@ AnalysisAgent: [gọi list_findings(severity=critical, status=pending_review)]
 | L3 | processor | PII scrub (email, IP, secrets via detect-secrets) |
 | L4 | agent | Prompt injection guard (8 patterns) + 2000 char limit |
 
-### LangGraph Multi-Agent
+### LangGraph Multi-Agent + Conversation Memory
 
-- **Keyword router** — regex 0 API call → đưa đến đúng specialist
+- **Keyword router** — regex 0 API call → đưa đến đúng specialist (`tạo thử pr` → RemediationAgent)
 - **AnalysisAgent** — `list_findings`, `get_finding`, `get_stats`
 - **RemediationAgent** — `get_finding`, `create_fix_pr`
 - **AuditAgent** — `get_finding`, `approve_finding`, `revoke_finding`
+- **MemorySaver checkpointing** — mỗi Slack thread nhớ toàn bộ context, agent hiểu "nó" / "cái đó" / follow-up tự nhiên
 - Retry 3× với delay 60s khi gặp rate limit (429)
 
 ### Pluggable LLM Provider Factory
@@ -154,6 +155,14 @@ AnalysisAgent: [gọi list_findings(severity=critical, status=pending_review)]
 - **Dependency CVE**: parse package + version → tìm `package.json` → bump → commit → PR
 - **Code finding**: LLM generate fixed_content → commit patch → PR
 - Branch convention: `fix/devsec-{id}-{rule_id_slug}`
+
+### PR Review Bot
+
+- Mở PR trên GitHub → webhook → `POST /webhook/github`
+- Verify HMAC-SHA256 chữ ký (ngăn giả mạo)
+- Query findings khớp với files thay đổi trong PR
+- LLM generate review comment tiếng Việt: severity, file, gợi ý fix, khuyến nghị merge
+- Auto post comment lên PR trong < 30 giây — không cần reviewer nhớ check security
 
 ### Slack-native Interface
 
@@ -214,6 +223,31 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 alembic upgrade head
 uvicorn src.main:app --reload --port 8000
+
+ 1. Cài uv:
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  Sau khi xong, nạp lại PATH:
+  source $HOME/.local/bin/env.fish
+  (hoặc mở terminal mới; kiểm tra uv --version)
+
+  2. Lấy Python 3.13 + tạo venv:
+  uv python install 3.13
+  uv venv --python 3.13 .venv
+  source .venv/bin/activate.fish
+  python --version   # Python 3.13.x
+  
+  source $HOME/.local/bin/env.fish
+  (hoặc mở terminal mới; kiểm tra uv --version)
+
+  2. Lấy Python 3.13 + tạo venv:
+  uv python install 3.13
+  uv venv --python 3.13 .venv
+  source .venv/bin/activate.fish
+  python --version   # Python 3.13.x
+
+  3. Cài deps & chạy:
+  uv pip install -r requirements.txt
+  env DATABASE_URL=postgresql+asyncpg://devsec:devsec@localhost:5432/devsec uvicorn src.main:app --reload --port 8000
 ```
 
 Swagger UI: `http://localhost:8000/docs`
@@ -259,8 +293,8 @@ devsec-agent/
 │   │   ├── findings.py          # GET /findings/, GET /findings/{id}
 │   │   └── webhook.py           # POST /webhook/pipeline-complete
 │   ├── agent/
-│   │   ├── agent.py             # Entry point — DevSecAgent, retry logic, guardrails L4
-│   │   ├── graph.py             # LangGraph StateGraph: router → 3 specialist subgraphs
+│   │   ├── agent.py             # Entry point — DevSecAgent, retry logic, guardrails L4, thread_id
+│   │   ├── graph.py             # LangGraph StateGraph: router → 3 specialists + MemorySaver
 │   │   ├── state.py             # AgentState(TypedDict): messages, user_id, next
 │   │   ├── lc_tools.py          # @tool wrappers cho LangGraph (6 tools)
 │   │   └── tools.py             # Tool implementations (DB queries, GitHub PR logic)
@@ -281,8 +315,9 @@ devsec-agent/
 │   │   ├── processor.py         # Pipeline: artifact → parse → enrich → scrub → dedup → store
 │   │   ├── normalizer.py        # Parsers: SARIF / Trivy JSON / DepCheck / SpotBugs XML
 │   │   ├── enricher.py          # CWE name + OWASP Top 10 2021 + CVSS fallback
-│   │   ├── github_client.py     # GitHub API: artifacts, branch, commit, PR, workflow runs
+│   │   ├── github_client.py     # GitHub API: artifacts, branch, commit, PR, PR files, PR comment
 │   │   ├── poller.py            # GitHubPoller — background asyncio loop, delta poll
+│   │   ├── pr_reviewer.py       # PR Review Bot: query findings → LLM → post GitHub comment
 │   │   └── llm_service.py       # Single-turn LLM (dùng cho /explain command)
 │   └── slack/
 │       ├── app.py               # slack_app instance (tách riêng tránh circular import)
@@ -295,6 +330,7 @@ devsec-agent/
 │   ├── architecture.md          # System diagram, data model, security design
 │   ├── getting-started.md       # A→Z: lấy token, cấu hình, chạy, test
 │   ├── api-reference.md         # REST, slash commands, agent tools, create_fix_pr
+│   ├── pr-review-bot.md         # PR Review Bot: luồng, HMAC, so sánh hệ thống khác
 │   └── integration-essay.md     # Kết nối với repo essay
 ├── docker-compose.yml           # 3 services: db → migrate → app
 ├── Dockerfile                   # python:3.13-slim, non-root appuser
@@ -302,27 +338,6 @@ devsec-agent/
 ├── alembic.ini
 └── .env.example
 ```
-
----
-
-## So sánh với ChatSystem (tienbui)
-
-| | **DevSec Agent** (project này) | **ChatSystem** (tienbui) |
-|---|---|---|
-| **AI framework** | **LangGraph** multi-agent (spec-driven) | Custom agent loop |
-| **Interface** | Slack (Socket Mode) | Web Dashboard (React) |
-| **LLM** | **Pluggable factory** (DeepSeek/Gemini/OpenAI/Anthropic) | Gemini single provider |
-| **Auth** | Webhook token (CI) | JWT + RBAC 3 roles |
-| **Database** | **PostgreSQL 17** | SQLite |
-| **Deploy** | Docker Compose | Docker |
-| **Auto fix** | **create_fix_pr** — tự mở GitHub PR | Chỉ gợi ý fix |
-| **Enrichment** | **CWE + CVSS + OWASP Top 10 2021** | CWE + CVSS + OWASP |
-| **Guardrails** | **4 lớp** (webhook/schema/PII/injection) | PII scrub + injection guard |
-| **Poller** | **Webhook + delta poll** (5 phút) | Webhook + periodic poll |
-| **Tests** | Chưa có | 162 tests (pytest) + Playwright E2E |
-
-**DevSec Agent nổi bật ở:** LangGraph multi-agent, pluggable LLM factory, auto PR fix, Slack-native, PostgreSQL.  
-**ChatSystem nổi bật ở:** 162 tests + Playwright E2E, web UI cho non-technical users, JWT/RBAC multi-role.
 
 ---
 

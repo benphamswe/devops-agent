@@ -4,6 +4,7 @@ Delegates to the LangGraph multi-agent graph.
 """
 import asyncio
 import logging
+from typing import AsyncIterator
 
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
@@ -18,13 +19,16 @@ _RETRY_DELAY = 60  # seconds — Gemini free tier asks to retry after ~57s
 
 
 class DevSecAgent:
-    async def run(self, user_message: str, user_id: str = "unknown") -> str:
+    async def run(self, user_message: str, user_id: str = "unknown", thread_id: str | None = None) -> str:
         # Guardrail layer 4 — injection check before entering the graph
         is_safe, reason = injection_guard.check(user_message)
         if not is_safe:
             logger.warning("Injection guard blocked %s: %s", user_id, reason)
             return f"⚠️ Yêu cầu bị từ chối: {reason}"
         user_message = injection_guard.sanitize(user_message)
+
+        # thread_id scopes conversation memory — same thread = shared context
+        effective_thread = thread_id or f"dm:{user_id}"
 
         for attempt in range(_MAX_RETRIES):
             try:
@@ -34,7 +38,7 @@ class DevSecAgent:
                         "user_id": user_id,
                         "next": "",
                     },
-                    config=RunnableConfig(configurable={"user_id": user_id}),
+                    config=RunnableConfig(configurable={"thread_id": effective_thread, "user_id": user_id}),
                 )
                 # Last AI message from the graph
                 ai_messages = [
@@ -58,6 +62,88 @@ class DevSecAgent:
                 return "❌ Có lỗi xảy ra khi xử lý yêu cầu. Vui lòng thử lại."
 
         return "❌ Không thể xử lý sau nhiều lần thử."
+
+    async def run_stream(
+        self, user_message: str, user_id: str = "unknown", thread_id: str | None = None
+    ) -> AsyncIterator[str]:
+        """Stream the agent's answer as incremental text deltas.
+
+        Yields chunks of assistant text as the graph produces them. Tool-call
+        planning steps carry empty content and are skipped, so only the final
+        natural-language answer is streamed. Mirrors run()'s guardrails and
+        Gemini rate-limit retry (retry is only possible before the first token).
+        """
+        # Guardrail layer 4 — injection check before entering the graph
+        is_safe, reason = injection_guard.check(user_message)
+        if not is_safe:
+            logger.warning("Injection guard blocked %s: %s", user_id, reason)
+            yield f"⚠️ Yêu cầu bị từ chối: {reason}"
+            return
+        user_message = injection_guard.sanitize(user_message)
+
+        effective_thread = thread_id or f"dm:{user_id}"
+        inputs = {
+            "messages": [HumanMessage(content=user_message)],
+            "user_id": user_id,
+            "next": "",
+        }
+        config = RunnableConfig(
+            configurable={"thread_id": effective_thread, "user_id": user_id}
+        )
+
+        for attempt in range(_MAX_RETRIES):
+            emitted = False
+            try:
+                # astream_events surfaces chat-model tokens from any depth — the
+                # specialists are nested create_react_agent subgraphs, so plain
+                # stream_mode="messages" on the parent graph misses their tokens.
+                async for event in graph.astream_events(
+                    inputs, config=config, version="v2"
+                ):
+                    if event.get("event") != "on_chat_model_stream":
+                        continue
+                    text = _chunk_text(event.get("data", {}).get("chunk"))
+                    if text:
+                        emitted = True
+                        yield text
+                return
+
+            except Exception as e:
+                err = str(e)
+                is_rate_limit = (
+                    "429" in err or "ResourceExhausted" in err or "quota" in err.lower()
+                )
+                # Retry only if nothing has been streamed yet — can't un-send tokens
+                if is_rate_limit and not emitted and attempt < _MAX_RETRIES - 1:
+                    logger.warning(
+                        "Gemini rate limit (attempt %d/%d) — retrying in %ds",
+                        attempt + 1, _MAX_RETRIES, _RETRY_DELAY,
+                    )
+                    await asyncio.sleep(_RETRY_DELAY)
+                    continue
+                if emitted:
+                    return  # partial answer already delivered; stop quietly
+                if is_rate_limit:
+                    yield "⏳ Gemini API đang bận (rate limit). Vui lòng thử lại sau 1 phút."
+                    return
+                logger.exception("Graph stream failed (attempt %d)", attempt + 1)
+                yield "❌ Có lỗi xảy ra khi xử lý yêu cầu. Vui lòng thử lại."
+                return
+
+
+def _chunk_text(chunk) -> str:
+    """Extract plain text from an AIMessageChunk.
+
+    OpenAI/Gemini emit a string; Anthropic emits a list of content blocks.
+    """
+    content = getattr(chunk, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            b.get("text", "") for b in content if isinstance(b, dict)
+        )
+    return ""
 
 
 agent = DevSecAgent()
