@@ -21,7 +21,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import create_react_agent
 
 from ..llm.factory import get_llm
-from .lc_tools import ANALYSIS_TOOLS, AUDIT_TOOLS, REMEDIATION_TOOLS
+from .lc_tools import ANALYSIS_TOOLS, AUDIT_TOOLS, REMEDIATION_TOOLS, TRIAGE_TOOLS
 from .state import AgentState
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,19 @@ Quy trình approve/revoke:
 - Nhắc user nếu lý do quá ngắn (< 20 ký tự)
 - Chỉ xử lý approve/revoke. KHÔNG tạo PR."""
 
+_TRIAGE_PROMPT = """Bạn là Triage Agent — chuyên gia phân loại lỗ hổng (true positive / false positive).
+
+Nhiệm vụ: đánh giá finding có phải vấn đề thật sự hay báo động giả, và gom nhóm lỗi trùng lặp.
+- "phân loại / thẩm định finding X" → tool_triage_finding(X)
+  * Tool tự đọc mã nguồn quanh finding, tra cứu các finding tương tự đã xử lý (RAG), rồi đưa verdict
+  * Trình bày verdict + lý do + recommended_action; nếu cần ngữ cảnh thêm có thể gọi
+    tool_get_code_context(X) hoặc tool_find_similar_findings(X)
+- "gom nhóm / tìm lỗi trùng" → tool_correlate_findings()
+- Verdict: likely_true_positive · likely_false_positive · uncertain
+- QUAN TRỌNG: đây chỉ là ĐỀ XUẤT tư vấn. KHÔNG tự approve/revoke — nếu user muốn duyệt/thu hồi,
+  nhắc họ rằng cần xác nhận qua Audit (cần lý do tối thiểu 20 ký tự).
+- Trả lời bằng tiếng Việt, dùng emoji Slack."""
+
 # ---------------------------------------------------------------------------
 # Keyword router — zero API calls, deterministic, no quota cost
 # ---------------------------------------------------------------------------
@@ -83,6 +96,12 @@ _REMEDIATION_KW = re.compile(
 )
 _AUDIT_KW = re.compile(
     r"(approve|revoke|phê duyệt|duyệt|thu hồi|chấp thuận)",
+    re.IGNORECASE | re.UNICODE,
+)
+_TRIAGE_KW = re.compile(
+    r"(triage|phân\s*loại|thẩm\s*định|dương\s*tính\s*giả|false\s*positive|"
+    r"true\s*positive|có\s*phải\s*lỗi\s*thật|gom\s*nhóm|tìm.*lỗi.*trùng|"
+    r"tương\s*quan|correlat)",
     re.IGNORECASE | re.UNICODE,
 )
 # Short affirmations — route based on conversation history instead of keyword matching
@@ -101,11 +120,15 @@ def _classify_intent(text: str, history: list | None = None) -> str:
                 return "remediation"
             if _AUDIT_KW.search(content):
                 return "audit"
+            if _TRIAGE_KW.search(content):
+                return "triage"
 
     if _REMEDIATION_KW.search(text):
         return "remediation"
     if _AUDIT_KW.search(text):
         return "audit"
+    if _TRIAGE_KW.search(text):
+        return "triage"
     return "analysis"
 
 # ---------------------------------------------------------------------------
@@ -130,6 +153,12 @@ audit_subgraph = create_react_agent(
     tools=AUDIT_TOOLS,
     prompt=_AUDIT_PROMPT,
 
+)
+
+triage_subgraph = create_react_agent(
+    model=get_llm(),
+    tools=TRIAGE_TOOLS,
+    prompt=_TRIAGE_PROMPT,
 )
 
 # ---------------------------------------------------------------------------
@@ -174,6 +203,10 @@ async def audit_node(state: AgentState, config) -> dict:
     return await _call_subgraph(audit_subgraph, state, config)
 
 
+async def triage_node(state: AgentState, config) -> dict:
+    return await _call_subgraph(triage_subgraph, state, config)
+
+
 _checkpointer = MemorySaver()
 
 
@@ -184,6 +217,7 @@ def _build() -> object:
     workflow.add_node("analysis", analysis_node)
     workflow.add_node("remediation", remediation_node)
     workflow.add_node("audit", audit_node)
+    workflow.add_node("triage", triage_node)
 
     workflow.add_edge(START, "router")
     workflow.add_conditional_edges(
@@ -193,11 +227,13 @@ def _build() -> object:
             "analysis": "analysis",
             "remediation": "remediation",
             "audit": "audit",
+            "triage": "triage",
         },
     )
     workflow.add_edge("analysis", END)
     workflow.add_edge("remediation", END)
     workflow.add_edge("audit", END)
+    workflow.add_edge("triage", END)
 
     return workflow.compile(checkpointer=_checkpointer)
 

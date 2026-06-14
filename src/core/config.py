@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     polling_workflow_name: str = ""   # empty = all workflows
     polling_branch: str = "main"
 
+    # Agent intelligence (triage / verification / RAG / correlation)
+    triage_code_context_lines: int = 40   # +/- lines of source fed to the triage LLM
+    similarity_top_k: int = 5             # RAG: max precedents retrieved per finding
+    correlation_max_findings: int = 200   # correlation: max findings scanned per call
+
     # App
     app_env: str = "development"
     log_level: str = "INFO"

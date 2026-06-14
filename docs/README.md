@@ -14,6 +14,8 @@ AI-powered DevSecOps agent: nhận SAST findings từ CI/CD, phân tích bằng 
 | [api-reference.md](./api-reference.md) | REST endpoints, slash commands, agent tools, create_fix_pr flow chi tiết |
 | [pr-review-bot.md](./pr-review-bot.md) | PR Review Bot: luồng hoạt động, HMAC auth, so sánh với các hệ thống khác |
 | [integration-essay.md](./integration-essay.md) | Kết nối với repo essay: workflow, secrets, artifacts, data flow |
+| [spec/](./spec/README.md) | Spec-driven design cho 4 năng lực agent: triage tự động, verify fix PR, RAG, correlation |
+| [adr/](./adr/0001-agent-intelligence-layering.md) | Architecture Decision Records: layering, mở rộng schema, RAG không cần vector DB |
 
 ---
 
@@ -37,7 +39,11 @@ Xem [getting-started.md](./getting-started.md) để biết cách lấy từng t
 | **Auto ingest** | Webhook từ GitHub Actions → kéo SARIF artifacts → parse → enrich (CWE/CVSS/OWASP) → dedup SHA-256 → PostgreSQL |
 | **GitHub Poller** | Fallback poll mỗi 5 phút, delta từ `MAX(github_run_id)` |
 | **Guardrails 4 lớp** | Webhook auth → Pydantic → PII scrub (detect-secrets) → injection guard (8 patterns) |
-| **Multi-agent chat** | Free-text Slack → keyword router → AnalysisAgent / RemediationAgent / AuditAgent |
+| **Multi-agent chat** | Free-text Slack → keyword router → AnalysisAgent / RemediationAgent / AuditAgent / TriageAgent |
+| **Triage tự động** | Đọc mã nguồn + tiền lệ (RAG) → verdict true/false positive + lý do (đề xuất, không tự đổi status) |
+| **Verify fix PR** | Sau khi tạo PR fix → kiểm chứng dependency bump / vùng code đã đổi → `fix_status` |
+| **RAG findings history** | Truy hồi các finding tương tự đã xử lý để agent nhất quán theo thời gian |
+| **Correlation** | Gom các finding cùng nguyên nhân gốc thành 1 nhóm để giảm nhiễu trùng lặp |
 | **Conversation memory** | LangGraph checkpointing — mỗi Slack thread có memory riêng, agent nhớ context qua nhiều tin nhắn |
 | **Pluggable LLM** | DeepSeek · Gemini · OpenAI · Anthropic — đổi provider = 1 dòng `.env` |
 | **Auto fix PR** | `tạo PR fix finding <id>` → bump version / patch code → GitHub PR tự động |

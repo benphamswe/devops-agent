@@ -29,6 +29,22 @@ class Finding(Base):
     ai_remediation_diff: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_confidence: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
+    # Autonomous triage (advisory — never changes status; a human still confirms)
+    ai_triage_verdict: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # likely_true_positive / likely_false_positive / uncertain
+    ai_triage_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    triaged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Fix-PR verification loop
+    fix_pr_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    fix_pr_branch: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    fix_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # pr_open / verified_resolved / still_present / verification_failed
+    fix_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Cross-finding correlation — shared root-cause key
+    correlation_group: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
     # Audit
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
