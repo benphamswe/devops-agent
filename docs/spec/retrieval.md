@@ -16,23 +16,30 @@ agent consistent over time.
 
 ## Retrieval model
 
-Port `FindingRetriever.find_similar(finding, k) -> list[SimilarFindingDTO]`.
+Port `FindingRetriever.find_similar(finding, k) -> list[SimilarFindingDTO]`. Two adapters:
 
-Default adapter `LexicalFindingRetriever` (no vector DB — see
-[ADR-0003](../adr/0003-retrieval-without-vector-db.md)) scores a candidate against the query
-finding with a transparent additive score:
+### Primary: `PgVectorFindingRetriever` (semantic, see [ADR-0004](../adr/0004-rag-with-pgvector.md))
 
-- same `rule_id`: +3
-- same `cwe_id`: +2
-- same `owasp_category`: +1
-- same file directory: +1
-- Jaccard token overlap of `message` (stop-tokens stripped): + overlap * 2
+- Findings are embedded on ingest into a pgvector `embedding` column (provider via
+  `EmbeddingGateway`; default Gemini `text-embedding-004`, dim 768).
+- The query finding is embedded (stored vector if present, else on the fly), then resolved
+  candidates are ranked in SQL by cosine distance (`embedding <=> :q`), similarity =
+  `1 - distance`.
+- `finding_embedding_text(finding)` is the pure, testable text representation that is
+  embedded (rule + tool + severity + CWE + OWASP + file + message).
 
-Candidates are restricted to findings that carry a **resolution signal** (status in
-`approved`/`revoked`, or `ai_triage_verdict` set, or `fix_status` set) and exclude the query
-finding itself. Top `k` by score, ties broken by most recent `created_at`.
+### Fallback: `LexicalFindingRetriever` (no vector DB)
 
+Used when `rag_backend != pgvector`, no embedding provider key is set, or a query cannot be
+embedded. Transparent additive score: same `rule_id` +3, same `cwe_id` +2, same
+`owasp_category` +1, same file directory +1, Jaccard token overlap of `message` * 2.
 `score_similarity(query, candidate) -> float` is a pure function (unit-tested without a DB).
+
+### Common candidate filter
+
+Both adapters restrict candidates to findings carrying a **resolution signal** (status in
+`approved`/`revoked`, or `ai_triage_verdict` set, or `fix_status` set) and exclude the query
+finding itself. Top `k` by similarity.
 
 ## Contracts
 
@@ -47,11 +54,14 @@ finding itself. Top `k` by score, ties broken by most recent `created_at`.
 
 - Returns at most `k` results, never the query finding itself.
 - Only findings with a resolution signal are returned (unresolved noise is not "precedent").
-- `score_similarity` is deterministic and ranks same-`rule_id` candidates above same-`cwe_id`
-  above message-overlap-only.
-- The port allows swapping in an embedding/pgvector retriever with no use-case change.
+- pgvector ranks by cosine distance; similarity score in `[0, 1]`.
+- Lexical `score_similarity` is deterministic and ranks same-`rule_id` candidates above
+  same-`cwe_id` above message-overlap-only.
+- When pgvector is unavailable (no key / query not embeddable), retrieval transparently
+  falls back to the lexical retriever — same port, no use-case change.
 
 ## Future work
 
-Swap `LexicalFindingRetriever` for an embedding retriever (pgvector + provider embeddings).
-The use case and tool are unaffected — only the adapter and DB image change.
+Add an `ivfflat`/`hnsw` ANN index for large corpora (currently exact brute-force search,
+fine at thesis scale). Supporting a second embedding provider only touches the gateway
+adapter and `embedding_dim`.

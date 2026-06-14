@@ -1,7 +1,12 @@
 # ADR-0003 — RAG retrieval without a vector database (for now)
 
-Status: Accepted
+Status: Superseded by [ADR-0004](0004-rag-with-pgvector.md)
 Date: 2026-06-14
+
+> Superseded: the project adopted pgvector as the primary RAG backend (ADR-0004). The
+> lexical retriever described here is retained as the graceful fallback when no embedding
+> provider is configured. The port-based design below is exactly what made the swap a
+> single-adapter change.
 
 ## Context
 

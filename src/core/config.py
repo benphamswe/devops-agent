@@ -51,6 +51,14 @@ class Settings(BaseSettings):
     similarity_top_k: int = 5             # RAG: max precedents retrieved per finding
     correlation_max_findings: int = 200   # correlation: max findings scanned per call
 
+    # RAG retrieval backend
+    rag_backend: str = "pgvector"            # pgvector | lexical
+    embedding_provider: str = "gemini"       # gemini | openai (must have the matching key)
+    embedding_model: str = "text-embedding-004"
+    embedding_dim: int = 768                 # gemini text-embedding-004=768, openai 3-small=1536
+    # Gemini OpenAI-compatible embeddings endpoint (reuses gemini_api_key).
+    embedding_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
     # App
     app_env: str = "development"
     log_level: str = "INFO"

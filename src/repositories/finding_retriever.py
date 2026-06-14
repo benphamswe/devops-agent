@@ -8,11 +8,17 @@ score_similarity is a pure function — unit-tested without a DB or network.
 """
 from __future__ import annotations
 
+import logging
 import re
 
+from sqlalchemy import or_, select
+
+from ..core.db import AsyncSessionLocal
 from ..dto.findings import SimilarFindingDTO
 from ..models.entities import Finding
-from ..usecases.ports import FindingRepository, FindingRetriever
+from ..usecases.ports import EmbeddingGateway, FindingRepository, FindingRetriever
+
+logger = logging.getLogger(__name__)
 
 # Common SAST words carry little discriminating signal; drop them from token overlap.
 _STOP_TOKENS = {
@@ -82,6 +88,24 @@ def _resolution_summary(f: Finding) -> str:
     return f.status
 
 
+def finding_embedding_text(finding: Finding) -> str:
+    """Pure: the canonical text representation of a finding for embedding.
+
+    Combines the discriminating fields (rule, tool, severity, CWE, OWASP, location,
+    message) into one string so semantically similar findings embed close together.
+    """
+    parts = [
+        f"rule: {finding.rule_id or ''}",
+        f"tool: {finding.tool or ''}",
+        f"severity: {finding.severity or ''}",
+        f"cwe: {finding.cwe_id or ''}",
+        f"owasp: {finding.owasp_category or ''}",
+        f"file: {finding.file_path or ''}",
+        f"message: {finding.message or ''}",
+    ]
+    return "\n".join(parts)
+
+
 class LexicalFindingRetriever(FindingRetriever):
     def __init__(self, repo: FindingRepository) -> None:
         self._repo = repo
@@ -106,6 +130,78 @@ class LexicalFindingRetriever(FindingRetriever):
                     status=c.status,
                     resolution=_resolution_summary(c),
                     score=round(s, 3),
+                )
+            )
+        return out
+
+
+# Resolution-signal predicate shared by both retrievers: a finding only counts as a
+# precedent once it has been acted on (approved/revoked, triaged, or fix-tracked).
+def _has_resolution_signal():
+    return or_(
+        Finding.status.in_(("approved", "revoked")),
+        Finding.ai_triage_verdict.is_not(None),
+        Finding.fix_status.is_not(None),
+    )
+
+
+class PgVectorFindingRetriever(FindingRetriever):
+    """Embedding-based RAG retriever backed by pgvector (cosine distance).
+
+    The query finding is embedded (its stored embedding if present, otherwise on the
+    fly), then resolved candidates are ranked by cosine distance in the database.
+    Falls back to the injected lexical retriever when embeddings are unavailable or
+    the query cannot be embedded, so retrieval always returns best-effort context.
+    """
+
+    def __init__(self, embeddings: EmbeddingGateway, fallback: FindingRetriever) -> None:
+        self._embeddings = embeddings
+        self._fallback = fallback
+
+    async def _query_vector(self, finding: Finding) -> list[float] | None:
+        stored = getattr(finding, "embedding", None)
+        if stored is not None and len(stored) > 0:
+            return list(stored)
+        if not self._embeddings.available():
+            return None
+        vec = await self._embeddings.embed(finding_embedding_text(finding))
+        return vec or None
+
+    async def find_similar(self, finding: Finding, k: int = 5) -> list[SimilarFindingDTO]:
+        qvec = await self._query_vector(finding)
+        if qvec is None:
+            # No usable embedding -> degrade to lexical retrieval.
+            return await self._fallback.find_similar(finding, k=k)
+
+        try:
+            distance = Finding.embedding.cosine_distance(qvec).label("distance")
+            q = (
+                select(Finding, distance)
+                .where(_has_resolution_signal())
+                .where(Finding.embedding.is_not(None))
+                .where(Finding.id != finding.id)
+                .order_by(distance)
+                .limit(max(1, k))
+            )
+            async with AsyncSessionLocal() as db:
+                rows = (await db.execute(q)).all()
+        except Exception:
+            logger.exception("pgvector query failed; falling back to lexical retriever")
+            return await self._fallback.find_similar(finding, k=k)
+
+        out: list[SimilarFindingDTO] = []
+        for c, dist in rows:
+            # cosine_distance in [0, 2]; cosine similarity = 1 - distance.
+            score = max(0.0, 1.0 - float(dist)) if dist is not None else 0.0
+            out.append(
+                SimilarFindingDTO(
+                    finding_id=c.id,
+                    rule_id=c.rule_id,
+                    severity=c.severity,
+                    file_path=c.file_path,
+                    status=c.status,
+                    resolution=_resolution_summary(c),
+                    score=round(score, 3),
                 )
             )
         return out

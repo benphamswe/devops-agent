@@ -6,9 +6,26 @@ from src.repositories.finding_retriever import (
     _jaccard,
     _tokenize,
     _top_dir,
+    finding_embedding_text,
     score_similarity,
 )
 from tests.conftest import make_finding
+
+
+def test_finding_embedding_text_includes_discriminating_fields():
+    f = make_finding(
+        rule_id="sqli.rule", tool="semgrep", severity="high", cwe_id="CWE-89",
+        owasp_category="A03", file_path="be/dao/user.py", message="sql injection in query",
+    )
+    text = finding_embedding_text(f)
+    for token in ("sqli.rule", "semgrep", "high", "CWE-89", "A03", "be/dao/user.py", "sql injection"):
+        assert token in text
+
+
+def test_finding_embedding_text_tolerates_missing_fields():
+    f = make_finding(rule_id="r", tool=None, severity=None, message=None)
+    text = finding_embedding_text(f)
+    assert "rule: r" in text  # no crash on None fields
 
 
 def test_tokenize_drops_stopwords_and_short_tokens():

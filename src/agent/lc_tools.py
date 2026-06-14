@@ -7,9 +7,14 @@ RunnableConfig.configurable (set when invoking the graph).
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from ..core.config import settings
 from ..repositories.finding_repository import SqlAlchemyFindingRepository
-from ..repositories.finding_retriever import LexicalFindingRetriever
+from ..repositories.finding_retriever import (
+    LexicalFindingRetriever,
+    PgVectorFindingRetriever,
+)
 from ..services.code_context import GitHubCodeContextGateway
+from ..services.embedding_gateway import OpenAICompatEmbeddingGateway
 from ..services.llm_gateway import LangChainLLMGateway
 from ..services.web_research import LangChainWebResearchGateway
 from ..usecases.correlation import CorrelateFindingsUseCase
@@ -36,7 +41,15 @@ _fetch_url = FetchUrlUseCase(_web_gateway)
 _finding_repo = SqlAlchemyFindingRepository()
 _code_ctx = GitHubCodeContextGateway()
 _llm_gateway = LangChainLLMGateway()
-_retriever = LexicalFindingRetriever(_finding_repo)
+_embeddings = OpenAICompatEmbeddingGateway()
+
+# RAG backend: pgvector when configured and an embedding provider is available,
+# otherwise the lexical retriever (which is also pgvector's runtime fallback).
+_lexical_retriever = LexicalFindingRetriever(_finding_repo)
+if settings.rag_backend.lower() == "pgvector" and _embeddings.available():
+    _retriever = PgVectorFindingRetriever(_embeddings, fallback=_lexical_retriever)
+else:
+    _retriever = _lexical_retriever
 _triage = TriageFindingUseCase(_finding_repo, _code_ctx, _llm_gateway, _retriever)
 _verify_fix = VerifyFixUseCase(_finding_repo, _code_ctx)
 _find_similar = FindSimilarFindingsUseCase(_finding_repo, _retriever)

@@ -12,11 +12,17 @@ from sqlalchemy.exc import IntegrityError
 from ..core.db import AsyncSessionLocal
 from ..core.guardrails import scrubber
 from ..models.entities import Finding
+from ..repositories.finding_retriever import finding_embedding_text
+from .embedding_gateway import OpenAICompatEmbeddingGateway
 from .enricher import enrich
 from .github_client import download_artifact_files, list_artifacts
 from .normalizer import parse_file
 
 logger = logging.getLogger(__name__)
+
+# Embed findings on ingest so RAG retrieval has vectors ready. Best-effort: if no
+# embedding provider is configured, ingest proceeds without an embedding.
+_embedder = OpenAICompatEmbeddingGateway()
 
 # Artifact name prefixes we care about (case-insensitive prefix match)
 PARSEABLE_PREFIXES = ("trivy", "semgrep", "codeql", "spotbugs", "dependency-check", "snyk")
@@ -95,6 +101,14 @@ async def _store_finding(raw: dict) -> tuple[dict | None, bool]:
             return None, True
 
         finding = Finding(**{k: v for k, v in raw.items() if hasattr(Finding, k)})
+        # Best-effort embedding for RAG retrieval; never blocks ingest on failure.
+        try:
+            if _embedder.available():
+                vec = await _embedder.embed(finding_embedding_text(finding))
+                if vec:
+                    finding.embedding = vec
+        except Exception:
+            logger.exception("Embedding failed for finding %s", raw.get("dedup_hash"))
         db.add(finding)
         try:
             await db.commit()
