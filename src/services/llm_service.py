@@ -17,10 +17,20 @@ _client: genai.Client | None = None
 
 
 def _gemini_client() -> genai.Client:
-    """Lazily build the google-genai client so import never requires a Gemini key."""
+    """Lazily build the google-genai client so import never requires a Gemini key.
+
+    Pin to the Gemini Developer API with an explicit key. Without a key the SDK would
+    fall back to ADC/OAuth and the Developer API rejects OAuth tokens with a confusing
+    ACCESS_TOKEN_TYPE_UNSUPPORTED 401 — fail loudly instead.
+    """
     global _client
     if _client is None:
-        _client = genai.Client(api_key=settings.gemini_api_key or None)
+        if not settings.gemini_api_key:
+            raise RuntimeError(
+                "GEMINI_API_KEY is not set. Get a key (starts with 'AIza') from "
+                "https://aistudio.google.com/apikey"
+            )
+        _client = genai.Client(api_key=settings.gemini_api_key, vertexai=False)
     return _client
 
 EXPLAIN_PROMPT = """Phân tích lỗ hổng bảo mật sau và trả về JSON với các trường:

@@ -33,13 +33,13 @@ async def pipeline_complete(payload: PipelineCompletePayload):
     Called by GitHub Actions (essay security.yml) after CI scan completes.
     Kicks off artifact processing in background so webhook returns immediately.
     """
-    from ..slack.events import notify_new_finding
+    from ..slack.events import notify_run_digest
     from ..slack.app import slack_app
 
-    async def _notify(finding: dict):
-        await notify_new_finding(slack_app, finding)
+    async def _digest(items: list[dict]):
+        await notify_run_digest(slack_app, items, actor=payload.actor)
 
-    asyncio.create_task(process_run(payload.run_id, notify_fn=_notify))
+    asyncio.create_task(process_run(payload.run_id, digest_fn=_digest))
 
     logger.info("Queued processing for run %s (%s)", payload.run_id, payload.pipeline_status)
     return {"accepted": True, "run_id": payload.run_id}

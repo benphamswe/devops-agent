@@ -28,15 +28,20 @@ _embedder = OpenAICompatEmbeddingGateway()
 PARSEABLE_PREFIXES = ("trivy", "semgrep", "codeql", "spotbugs", "dependency-check", "snyk")
 
 
-async def process_run(run_id: int | str, notify_fn=None) -> dict:
+async def process_run(run_id: int | str, digest_fn=None) -> dict:
     """
     Pull all SARIF/JSON artifacts for a GitHub Actions run, parse them, and
     store new findings. Returns a summary dict.
 
-    notify_fn: optional async callable(finding_dict) called for each new critical/high finding.
+    digest_fn: optional async callable(items) called once at the end with the list of
+    critical/high findings seen in this run (new + still-unfixed duplicates). Each item
+    is a finding dict plus an "is_new" flag. The caller decides how to present it.
     """
     run_id = str(run_id)
     logger.info("Processing run %s", run_id)
+
+    # Critical/high findings seen this run, keyed by id to dedupe repeats across artifacts.
+    digest_items: dict[int, dict] = {}
 
     artifacts = await list_artifacts(run_id)
     parseable = [
@@ -75,30 +80,52 @@ async def process_run(run_id: int | str, notify_fn=None) -> dict:
                 # Scrub PII / secrets from message field before storing
                 if raw.get("message"):
                     raw["message"] = scrubber.scrub(raw["message"])
-                new, is_dup = await _store_finding(raw)
+                finding, is_dup = await _store_finding(raw)
                 if is_dup:
                     total_dup += 1
                 else:
                     total_new += 1
-                    if notify_fn and new:
-                        try:
-                            await notify_fn(new)
-                        except Exception:
-                            logger.exception("Slack notify failed for finding %s", new.get("id"))
+                if finding and finding["severity"] in ("critical", "high"):
+                    digest_items.setdefault(finding["id"], {**finding, "is_new": not is_dup})
 
     logger.info("Run %s done: %d new, %d duplicates", run_id, total_new, total_dup)
+
+    if digest_fn and digest_items:
+        try:
+            await digest_fn(list(digest_items.values()))
+        except Exception:
+            logger.exception("Run digest notify failed for run %s", run_id)
+
     return {"run_id": run_id, "new": total_new, "duplicates": total_dup}
 
 
+def _finding_to_dict(f: Finding) -> dict:
+    return {
+        "id": f.id,
+        "rule_id": f.rule_id,
+        "tool": f.tool,
+        "severity": f.severity,
+        "message": f.message,
+        "file_path": f.file_path,
+        "line_number": f.line_number,
+        "github_run_id": f.github_run_id,
+        "status": f.status,
+    }
+
+
 async def _store_finding(raw: dict) -> tuple[dict | None, bool]:
-    """Insert finding if dedup_hash not seen. Returns (finding_dict, is_duplicate)."""
+    """Insert finding if dedup_hash not seen. Returns (finding_dict, is_duplicate).
+
+    On duplicate, returns the EXISTING finding's data (so callers can surface
+    still-unfixed findings re-seen in this run), not None.
+    """
     async with AsyncSessionLocal() as db:
         existing = (
             await db.execute(select(Finding).where(Finding.dedup_hash == raw["dedup_hash"]))
         ).scalar_one_or_none()
 
         if existing:
-            return None, True
+            return _finding_to_dict(existing), True
 
         finding = Finding(**{k: v for k, v in raw.items() if hasattr(Finding, k)})
         # Best-effort embedding for RAG retrieval; never blocks ingest on failure.
@@ -117,13 +144,4 @@ async def _store_finding(raw: dict) -> tuple[dict | None, bool]:
             await db.rollback()
             return None, True
 
-        return {
-            "id": finding.id,
-            "rule_id": finding.rule_id,
-            "tool": finding.tool,
-            "severity": finding.severity,
-            "message": finding.message,
-            "file_path": finding.file_path,
-            "line_number": finding.line_number,
-            "github_run_id": finding.github_run_id,
-        }, False
+        return _finding_to_dict(finding), False

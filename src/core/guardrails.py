@@ -41,6 +41,7 @@ class ScrubbingService:
         tmp_path = None
         try:
             from detect_secrets import SecretsCollection
+            from detect_secrets.settings import default_settings
         except ImportError:
             logger.debug("detect-secrets not installed — secret scrubbing skipped")
             return content
@@ -52,13 +53,17 @@ class ScrubbingService:
                 f.write(content)
                 tmp_path = f.name
 
-            collection = SecretsCollection()
-            collection.scan_file(tmp_path)
+            # scan_file needs an active settings context with the default plugins
+            # registered; without it detect-secrets logs "No plugins to scan with!"
+            # and silently finds nothing.
+            with default_settings():
+                collection = SecretsCollection()
+                collection.scan_file(tmp_path)
 
+            # Iterating the collection yields (filename, PotentialSecret) tuples.
             secret_lines: set[int] = set()
-            for _, secret_set in collection:
-                for secret in secret_set:
-                    secret_lines.add(secret.line_number)
+            for _filename, secret in collection:
+                secret_lines.add(secret.line_number)
 
             if not secret_lines:
                 return content

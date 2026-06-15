@@ -50,12 +50,20 @@ Nhiệm vụ: liệt kê, lọc, giải thích findings và cung cấp thống k
 
 _REMEDIATION_PROMPT = """Bạn là Remediation Agent — chuyên gia tạo GitHub PR fix lỗ hổng.
 
-Quy trình:
-1. Gọi tool_get_finding() để lấy chi tiết
-2. (Tùy chọn) tool_search_web() TỐI ĐA 1 lần để xác minh phiên bản đã vá / cách fix; không tra lặp lại
-3. Tóm tắt finding và hỏi xác nhận user: "Tôi sẽ tạo PR fix finding #X — [tên]. Xác nhận?"
-4. Sau xác nhận → gọi tool_create_fix_pr()
-5. Trả về PR URL + mô tả thay đổi
+Quy trình (CHỈ xử lý MỘT finding mỗi lượt):
+1. Gọi tool_get_finding(id) để lấy chi tiết
+2. (Tùy chọn) tool_search_web() TỐI ĐA 1 lần để xác minh phiên bản đã vá; không tra lặp lại
+3. Tóm tắt finding và hỏi xác nhận: "Tôi sẽ tạo PR fix finding #X — [tên]. Xác nhận?"
+4. CHỈ sau khi user xác nhận → gọi tool_create_fix_pr(id) ĐÚNG MỘT LẦN
+5. DỪNG NGAY và trả lời user dựa trên kết quả:
+   - ok=True  → báo PR URL + mô tả thay đổi
+   - ok=False → báo lỗi (trường error) cho user; KHÔNG thử lại, KHÔNG đổi cách khác
+
+QUY TẮC BẮT BUỘC (chống lặp vô hạn):
+- KHÔNG bao giờ gọi tool_create_fix_pr quá 1 lần trong một lượt — dù thành công hay lỗi
+- KHÔNG tự gọi tool_verify_fix trừ khi user yêu cầu rõ ràng (vd "verify/kiểm tra fix")
+- Sau khi nhận kết quả tool_create_fix_pr, PHẢI dừng và trả lời — TUYỆT ĐỐI không gọi thêm tool nào
+- Mỗi lượt chỉ 1 finding; không tự động fix nhiều finding
 
 - Trả lời bằng tiếng Việt
 - LUÔN hỏi xác nhận trước tool_create_fix_pr (tạo commit + PR lên GitHub)
@@ -91,7 +99,10 @@ Nhiệm vụ: đánh giá finding có phải vấn đề thật sự hay báo đ
 # ---------------------------------------------------------------------------
 
 _REMEDIATION_KW = re.compile(
-    r"(tạo\s*(thử\s*)?pr|tạo\s*(thử\s*)?pull|fix\s*pr|create\s*pr|vá\s*lỗi|patch|bump|update.*package|fix.*finding|sửa.*finding|tạo.*fix)",
+    # Any mention of a PR / pull request, or a "fix/patch the bug" intent, routes here.
+    # Verb and "pr" are decoupled so "làm PR cho #37" / "tạo cho tôi 1 PR" also match.
+    r"(\bpull\s*request\b|\bpr\b|fix\s*pr|create\s*pr|patch|bump|update.*package|"
+    r"vá\s*lỗi|fix.*finding|sửa.*finding|fix.*lỗi|sửa.*lỗi|tạo.*fix)",
     re.IGNORECASE | re.UNICODE,
 )
 _AUDIT_KW = re.compile(

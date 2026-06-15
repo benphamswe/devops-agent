@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     slack_app_token: str          # Socket Mode xbapp-...
     slack_signing_secret: str
     slack_notify_channel: str = "#security-alerts"
+    # Maps a GitHub login -> Slack member ID (e.g. "U12345") so notifications can
+    # @-mention the pusher. JSON object in the env var; unmapped logins get no mention.
+    github_to_slack: dict[str, str] = {}
 
     # Webhook auth
     ci_webhook_token: str = ""
@@ -54,8 +57,8 @@ class Settings(BaseSettings):
     # RAG retrieval backend
     rag_backend: str = "pgvector"            # pgvector | lexical
     embedding_provider: str = "gemini"       # gemini | openai (must have the matching key)
-    embedding_model: str = "text-embedding-004"
-    embedding_dim: int = 768                 # gemini text-embedding-004=768, openai 3-small=1536
+    embedding_model: str = "gemini-embedding-001"   # text-embedding-004 is retired (404)
+    embedding_dim: int = 768                 # gemini-embedding-001 native=3072, truncated via dimensions; openai 3-small=1536
     # Gemini OpenAI-compatible embeddings endpoint (reuses gemini_api_key).
     embedding_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
 

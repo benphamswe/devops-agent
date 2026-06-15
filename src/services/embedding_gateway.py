@@ -38,10 +38,17 @@ class OpenAICompatEmbeddingGateway(EmbeddingGateway):
             kwargs = {
                 "model": settings.embedding_model,
                 "api_key": self._provider_key(),
+                # Pin output size to the pgvector column dim. gemini-embedding-001 is
+                # natively 3072; without this it would return 3072 and break inserts.
+                "dimensions": settings.embedding_dim,
             }
             # Gemini reuses the OpenAI-compatible endpoint; OpenAI uses its default.
             if provider != "openai":
                 kwargs["base_url"] = settings.embedding_base_url
+                # langchain tokenizes input with tiktoken and posts integer token
+                # arrays by default; Gemini's OpenAI-compat endpoint only accepts raw
+                # text and 501s on token arrays. Disable to send the string as-is.
+                kwargs["check_embedding_ctx_length"] = False
             self._client = OpenAIEmbeddings(**kwargs)
         return self._client
 

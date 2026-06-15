@@ -8,6 +8,7 @@ from typing import AsyncIterator
 
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
+from langgraph.errors import GraphRecursionError
 
 from ..core.guardrails import injection_guard
 from .graph import graph
@@ -47,6 +48,13 @@ class DevSecAgent:
                 ]
                 return ai_messages[-1].content if ai_messages else "_(Agent không trả về kết quả)_"
 
+            except GraphRecursionError:
+                logger.warning("Graph hit recursion limit (attempt %d)", attempt + 1)
+                return (
+                    "⚠️ Agent thực hiện quá nhiều bước và đã dừng lại. "
+                    "Nếu bạn đang tạo PR, hãy kiểm tra GitHub — PR có thể đã được tạo. "
+                    "Vui lòng thử lại với yêu cầu cụ thể hơn (vd: `tạo PR cho finding #37`)."
+                )
             except Exception as e:
                 err = str(e)
                 if "429" in err or "ResourceExhausted" in err or "quota" in err.lower():
