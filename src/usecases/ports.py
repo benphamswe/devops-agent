@@ -102,3 +102,21 @@ class FindingRetriever(ABC):
     @abstractmethod
     async def find_similar(self, finding: Finding, k: int = 5) -> list[SimilarFindingDTO]:
         ...
+
+
+class EmbeddingGateway(ABC):
+    """Outbound port for text embeddings (wraps the embedding provider)."""
+
+    @abstractmethod
+    async def embed(self, text: str) -> list[float]:
+        """Embed a single text into a dense vector. Returns [] on failure."""
+        ...
+
+    @abstractmethod
+    def dimension(self) -> int:
+        ...
+
+    @abstractmethod
+    def available(self) -> bool:
+        """Whether an embedding provider is configured (callers fall back if not)."""
+        ...

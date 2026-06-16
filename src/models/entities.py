@@ -1,8 +1,10 @@
 from datetime import datetime, timezone
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import DateTime, Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
+from ..core.config import settings
 from ..core.db import Base
 
 
@@ -44,6 +46,12 @@ class Finding(Base):
 
     # Cross-finding correlation — shared root-cause key
     correlation_group: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+    # RAG: pgvector embedding of the finding's text (rule + message + context).
+    # Dimension follows settings.embedding_dim (default 768 for gemini text-embedding-004).
+    embedding: Mapped[list[float] | None] = mapped_column(
+        Vector(settings.embedding_dim), nullable=True
+    )
 
     # Audit
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)

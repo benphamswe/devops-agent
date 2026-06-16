@@ -136,11 +136,25 @@ AnalysisAgent: [gọi list_findings(severity=critical, status=pending_review)]
 ### LangGraph Multi-Agent + Conversation Memory
 
 - **Keyword router** — regex 0 API call → đưa đến đúng specialist (`tạo thử pr` → RemediationAgent)
-- **AnalysisAgent** — `list_findings`, `get_finding`, `get_stats`
-- **RemediationAgent** — `get_finding`, `create_fix_pr`
+- **AnalysisAgent** — `list_findings`, `get_finding`, `get_stats`, `find_similar_findings`, `correlate_findings`
+- **RemediationAgent** — `get_finding`, `create_fix_pr`, `verify_fix`
 - **AuditAgent** — `get_finding`, `approve_finding`, `revoke_finding`
+- **TriageAgent** — `get_finding`, `get_code_context`, `find_similar_findings`, `triage_finding`, `correlate_findings`
 - **MemorySaver checkpointing** — mỗi Slack thread nhớ toàn bộ context, agent hiểu "nó" / "cái đó" / follow-up tự nhiên
 - Retry 3× với delay 60s khi gặp rate limit (429)
+
+### Agent Intelligence (triage · verify · RAG · correlation)
+
+- **Autonomous triage** — đọc mã nguồn quanh finding + tiền lệ (RAG) → verdict `likely_true_positive` /
+  `likely_false_positive` / `uncertain` + lý do. Chỉ **đề xuất**, không tự đổi status (human-in-the-loop).
+- **Fix-PR verification** — sau khi `create_fix_pr`, kiểm chứng dependency đã bump đúng version đã vá /
+  vùng code đã thay đổi (chỉ dùng GitHub, không scan lại) → `fix_status`.
+- **RAG over findings history** — truy hồi các finding tương tự đã xử lý (pgvector cosine, fallback lexical)
+  để agent nhất quán theo thời gian.
+- **Cross-finding correlation** — gom các finding cùng nguyên nhân gốc (cùng CWE/module/rule family)
+  thành 1 nhóm để giảm nhiễu trùng lặp.
+
+Chi tiết spec: [`docs/spec/`](./docs/spec/README.md) · quyết định kiến trúc: [`docs/adr/`](./docs/adr/0001-agent-intelligence-layering.md)
 
 ### Pluggable LLM Provider Factory
 
@@ -179,9 +193,10 @@ AnalysisAgent: [gọi list_findings(severity=critical, status=pending_review)]
 |---|---|
 | **Runtime** | Python 3.13 |
 | **Web framework** | FastAPI 0.115 + Uvicorn |
-| **Database** | PostgreSQL 17 (asyncpg, TIMESTAMPTZ) |
+| **Database** | PostgreSQL 17 + **pgvector** (asyncpg, TIMESTAMPTZ) |
 | **ORM / Migration** | SQLAlchemy 2.0 async + Alembic |
 | **Agent framework** | **LangGraph** (ReAct subgraphs + supervisor routing) |
+| **RAG** | pgvector cosine search + embeddings (Gemini text-embedding-004), lexical fallback |
 | **LLM providers** | DeepSeek · Gemini · OpenAI · Anthropic (factory pattern) |
 | **Slack** | `slack-bolt` Socket Mode |
 | **HTTP client** | httpx (async) |
@@ -214,41 +229,44 @@ curl http://localhost:8000/health
 # → {"status":"ok"}
 ```
 
-Docker Compose tự động: PostgreSQL → Alembic migration → FastAPI + Slack Socket Mode + GitHub Poller.
+Docker Compose tự động: PostgreSQL (image `pgvector/pgvector:pg17`) → Alembic migration (gồm `CREATE EXTENSION vector`) → FastAPI + Slack Socket Mode + GitHub Poller.
 
 ### Local (không Docker)
 
-```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-alembic upgrade head
-uvicorn src.main:app --reload --port 8000
+> Lưu ý: DB cần extension **pgvector** (dùng cho RAG). Cách đơn giản nhất là chạy container `db`
+> từ docker-compose (image `pgvector/pgvector:pg17` đã có sẵn extension). **Phải chạy migration
+> trước khi chạy app** — migration `0004` mới `CREATE EXTENSION vector` và thêm cột `embedding`.
 
- 1. Cài uv:
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-  Sau khi xong, nạp lại PATH:
-  source $HOME/.local/bin/env.fish
-  (hoặc mở terminal mới; kiểm tra uv --version)
+```fish
+# 1. Cài uv (nếu chưa có)
+curl -LsSf https://astral.sh/uv/install.sh | sh
+source $HOME/.local/bin/env.fish        # hoặc mở terminal mới; kiểm tra: uv --version
 
-  2. Lấy Python 3.13 + tạo venv:
-  uv python install 3.13
-  uv venv --python 3.13 .venv
-  source .venv/bin/activate.fish
-  python --version   # Python 3.13.x
-  
-  source $HOME/.local/bin/env.fish
-  (hoặc mở terminal mới; kiểm tra uv --version)
+# 2. Python 3.13 + venv
+uv python install 3.13
+uv venv --python 3.13 .venv
+source .venv/bin/activate.fish
+python --version                         # Python 3.13.x
 
-  2. Lấy Python 3.13 + tạo venv:
-  uv python install 3.13
-  uv venv --python 3.13 .venv
-  source .venv/bin/activate.fish
-  python --version   # Python 3.13.x
+# 3. Cài deps (giờ gồm cả pgvector + pytest)
+uv pip install -r requirements.txt
 
-  3. Cài deps & chạy:
-  uv pip install -r requirements.txt
-  env DATABASE_URL=postgresql+asyncpg://devsec:devsec@localhost:5432/devsec uvicorn src.main:app --reload --port 8000
+# 4. DB có pgvector (volume cũ giữ nguyên; thêm --force-recreate nếu container cũ vẫn chạy image cũ)
+docker compose up -d db
+docker compose stop app migrate          # chạy app bằng uvicorn local, tránh tranh Slack Socket Mode
+
+# 5. Migration TRƯỚC (tạo extension vector + các cột mới) — bắt buộc
+env DATABASE_URL=postgresql+asyncpg://devsec:devsec@localhost:5432/devsec alembic upgrade head
+
+# 6. Chạy app
+env DATABASE_URL=postgresql+asyncpg://devsec:devsec@localhost:5432/devsec \
+  uvicorn src.main:app --reload --reload-dir src --port 8000
+
+# (tuỳ chọn) chạy test
+pytest
 ```
+
+Nếu không cấu hình embedding key (`GEMINI_API_KEY`), RAG tự fallback sang lexical retriever — app vẫn chạy bình thường.
 
 Swagger UI: `http://localhost:8000/docs`
 

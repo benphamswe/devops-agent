@@ -20,8 +20,8 @@ duplicate noise into root-cause groups.
 - No auto-approve / auto-revoke. Triage **proposes**; a human still confirms write actions
   (per `conventions.md`). Triage output is advisory metadata, never a status change.
 - No new scanner. Verification reuses existing GitHub + findings data, not a fresh scan.
-- No vector database in this iteration. Retrieval uses a pluggable port; the default
-  implementation is lexical/structured similarity (see [ADR-0003](../adr/0003-retrieval-without-vector-db.md)).
+- Retrieval is semantic via **pgvector** (see [ADR-0004](../adr/0004-rag-with-pgvector.md)),
+  behind a pluggable port, with a lexical retriever kept as the graceful fallback.
 
 ## Architecture fit (Clean Architecture)
 
@@ -47,7 +47,9 @@ DTOs in `src/dto/` cross every boundary; no ORM entity leaks to a tool or LLM pr
 - `FindingRepository` — read/update findings without a use case touching a `Session`.
 - `CodeContextGateway` — fetch the source lines around a finding (wraps GitHub).
 - `LLMGateway` — structured LLM completion (wraps the provider factory).
-- `FindingRetriever` — similarity search over historical findings (RAG retrieval port).
+- `FindingRetriever` — similarity search over historical findings (RAG retrieval port);
+  pgvector primary, lexical fallback.
+- `EmbeddingGateway` — text embeddings for RAG (wraps the embedding provider).
 
 ## New Finding columns (layer 1)
 
@@ -63,6 +65,7 @@ See [ADR-0002](../adr/0002-finding-schema-extension.md). Migration `0003`.
 | `fix_status` | str(32) | Verification — `pr_open` / `verified_resolved` / `still_present` / `verification_failed` |
 | `fix_verified_at` | timestamptz | Verification |
 | `correlation_group` | str(64), indexed | Correlation — shared root-cause key |
+| `embedding` | vector(N) | RAG — pgvector embedding of the finding text (migration `0004`) |
 
 ## Agent surface changes
 

@@ -78,13 +78,68 @@ def register_events(app: AsyncApp):
         await say(reply, thread_ts=root_ts)
 
 
-async def notify_new_finding(app: AsyncApp, finding: dict):
-    """Push a Block Kit card to the security channel when a new critical/high finding arrives."""
+# Statuses considered "fixed" / no longer needing attention — excluded from the digest.
+_RESOLVED_STATUSES = {"revoked"}
+_DIGEST_LIMIT = 30
+_SEV_RANK = {"critical": 0, "high": 1}
+
+
+async def notify_run_digest(app: AsyncApp, items: list[dict], actor: str = ""):
+    """Post one digest of unfixed critical/high findings seen in a run.
+
+    New findings are listed first (marked NEW), then still-unfixed existing ones.
+    actor (GitHub login) is @-mentioned if mapped in settings.github_to_slack.
+    """
+    unfixed = [
+        it for it in items
+        if it.get("severity") in ("critical", "high")
+        and it.get("status") not in _RESOLVED_STATUSES
+    ]
+    if not unfixed:
+        return
+
+    # New first, then critical before high.
+    unfixed.sort(key=lambda it: (0 if it.get("is_new") else 1, _SEV_RANK.get(it["severity"], 9)))
+
+    slack_id = settings.github_to_slack.get(actor) if actor else None
+    mention = f"<@{slack_id}> " if slack_id else ""
+    new_count = sum(1 for it in unfixed if it.get("is_new"))
+
+    lines = []
+    for it in unfixed[:_DIGEST_LIMIT]:
+        icon = "🔴" if it["severity"] == "critical" else "🟠"
+        tag = "*[MỚI]* " if it.get("is_new") else ""
+        loc = f"{it.get('file_path', 'N/A')}:{it.get('line_number', '?')}"
+        lines.append(f"{tag}{icon} #{it['id']} `{it['rule_id']}` — `{loc}`")
+    body = "\n".join(lines)
+    if len(unfixed) > _DIGEST_LIMIT:
+        body += f"\n… và {len(unfixed) - _DIGEST_LIMIT} finding khác"
+
+    text = (
+        f"{mention}*Security digest* — {len(unfixed)} finding critical/high chưa fix "
+        f"({new_count} mới)\n"
+        f"{body}\n"
+        f"Run `/explain <id>` để xem AI analysis."
+    )
+    try:
+        await app.client.chat_postMessage(channel=settings.slack_notify_channel, text=text)
+    except Exception:
+        logger.exception("Failed to post run digest to Slack")
+
+
+async def notify_new_finding(app: AsyncApp, finding: dict, actor: str = ""):
+    """Push a Block Kit card to the security channel when a new critical/high finding arrives.
+
+    actor is the GitHub login of the pusher; if it maps to a Slack member ID in
+    settings.github_to_slack, the message @-mentions them. Unmapped/blank -> no mention.
+    """
     if finding["severity"] not in ("critical", "high"):
         return
     icon = "🔴" if finding["severity"] == "critical" else "🟠"
+    slack_id = settings.github_to_slack.get(actor) if actor else None
+    mention = f"<@{slack_id}> " if slack_id else ""
     text = (
-        f"{icon} *New {finding['severity'].upper()} finding* — #{finding['id']}\n"
+        f"{mention}{icon} *New {finding['severity'].upper()} finding* — #{finding['id']}\n"
         f"*Rule:* `{finding['rule_id']}` ({finding['tool']})\n"
         f"*File:* `{finding.get('file_path', 'N/A')}:{finding.get('line_number', '?')}`\n"
         f"*Message:* {finding['message'][:120]}\n"

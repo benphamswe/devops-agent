@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     slack_app_token: str          # Socket Mode xbapp-...
     slack_signing_secret: str
     slack_notify_channel: str = "#security-alerts"
+    # Maps a GitHub login -> Slack member ID (e.g. "U12345") so notifications can
+    # @-mention the pusher. JSON object in the env var; unmapped logins get no mention.
+    github_to_slack: dict[str, str] = {}
 
     # Webhook auth
     ci_webhook_token: str = ""
@@ -50,6 +53,14 @@ class Settings(BaseSettings):
     triage_code_context_lines: int = 40   # +/- lines of source fed to the triage LLM
     similarity_top_k: int = 5             # RAG: max precedents retrieved per finding
     correlation_max_findings: int = 200   # correlation: max findings scanned per call
+
+    # RAG retrieval backend
+    rag_backend: str = "pgvector"            # pgvector | lexical
+    embedding_provider: str = "gemini"       # gemini | openai (must have the matching key)
+    embedding_model: str = "gemini-embedding-001"   # text-embedding-004 is retired (404)
+    embedding_dim: int = 768                 # gemini-embedding-001 native=3072, truncated via dimensions; openai 3-small=1536
+    # Gemini OpenAI-compatible embeddings endpoint (reuses gemini_api_key).
+    embedding_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
     # App
     app_env: str = "development"

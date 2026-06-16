@@ -1,7 +1,7 @@
 services:
 
   db:
-    image: postgres:17-alpine
+    image: pgvector/pgvector:pg17   # Postgres 17 + pgvector extension (RAG retrieval)
     restart: unless-stopped
     environment:
       POSTGRES_DB: devsec

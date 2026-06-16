@@ -66,6 +66,11 @@ async def create_branch(branch_name: str, from_sha: str) -> None:
             "ref": f"refs/heads/{branch_name}",
             "sha": from_sha,
         })
+        # Idempotent: a branch left over from a previous fix attempt is fine — reuse it
+        # instead of aborting the whole flow with a 422 "Reference already exists".
+        if resp.status_code == 422 and "already exists" in resp.text.lower():
+            logger.info("Branch %s already exists — reusing it", branch_name)
+            return
         resp.raise_for_status()
 
 
@@ -95,7 +100,7 @@ async def update_file(path: str, branch: str, content: str, file_sha: str, messa
 
 
 async def create_pull_request(title: str, body: str, head: str, base: str) -> str:
-    """Returns the PR URL."""
+    """Returns the PR URL. If a PR already exists for this head branch, returns that one."""
     url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/pulls"
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.post(url, headers=_headers(), json={
@@ -104,6 +109,17 @@ async def create_pull_request(title: str, body: str, head: str, base: str) -> st
             "head": head,
             "base": base,
         })
+        # Idempotent: re-running a fix that already has an open PR returns the existing one.
+        if resp.status_code == 422 and "pull request already exists" in resp.text.lower():
+            existing = await client.get(url, headers=_headers(), params={
+                "head": f"{settings.github_owner}:{head}",
+                "state": "open",
+            })
+            existing.raise_for_status()
+            prs = existing.json()
+            if prs:
+                logger.info("PR already open for %s — returning existing", head)
+                return prs[0]["html_url"]
         resp.raise_for_status()
         return resp.json()["html_url"]
 
@@ -126,7 +142,14 @@ async def post_pr_comment(pr_number: int, body: str, owner: str = "", repo: str 
     url = f"{GITHUB_API}/repos/{_owner}/{_repo}/issues/{pr_number}/comments"
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.post(url, headers=_headers(), json={"body": body})
-        resp.raise_for_status()
+        if resp.is_error:
+            # Surface GitHub's reason (e.g. "Resource not accessible by personal access token")
+            # — a 403 here usually means the token lacks write access to _owner/_repo.
+            logger.error(
+                "post_pr_comment %s/%s#%d failed: %d %s",
+                _owner, _repo, pr_number, resp.status_code, resp.text,
+            )
+            resp.raise_for_status()
         return resp.json()["html_url"]
 
 
