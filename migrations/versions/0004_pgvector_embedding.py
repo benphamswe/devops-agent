@@ -2,8 +2,8 @@
 
 Enables the pgvector extension and adds a nullable `embedding` column to findings
 for embedding-based RAG retrieval. The dimension follows settings.embedding_dim
-(default 768 for Gemini text-embedding-004). Requires a Postgres image that ships
-the pgvector extension (docker-compose uses pgvector/pgvector:pg17).
+(default 768 for Gemini text-embedding-004). Requires a Postgres image
+that ships the pgvector extension (docker-compose uses pgvector/pgvector:pg17).
 
 See docs/adr/0004-rag-with-pgvector.md.
 
