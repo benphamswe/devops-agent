@@ -18,6 +18,7 @@ def register_commands(app: AsyncApp):
         await ack()
         args = (command.get("text") or "").strip()
         severity = args if args in ("critical", "high", "medium", "low") else None
+        logger.info("cmd_findings user=%s severity=%r", command.get("user_id"), severity)
         results = await list_findings(severity=severity, status="pending_review", limit=15)
         if not results:
             await respond("✅ Không có finding nào cần review.")
@@ -35,6 +36,7 @@ def register_commands(app: AsyncApp):
         if finding_id is None:
             await respond("Usage: `/explain <finding_id>`")
             return
+        logger.info("cmd_explain user=%s finding_id=%s", command.get("user_id"), finding_id)
         await respond(f"🤖 Đang phân tích finding #{finding_id}...")
         result = await explain_finding(finding_id)
         await respond(result)
@@ -52,6 +54,7 @@ def register_commands(app: AsyncApp):
             await respond(f"⚠️ Lý do phải ít nhất 20 ký tự. Bạn nhập: `{reason}` ({len(reason)} ký tự)")
             return
         user_id = command["user_id"]
+        logger.info("cmd_approve user=%s finding_id=%d reason=%.80r", user_id, finding_id, reason)
         result = await approve_finding(finding_id, reason, approved_by=user_id)
         if result["ok"]:
             await respond(f"✅ Finding #{finding_id} đã được approve bởi <@{user_id}>")
@@ -71,6 +74,7 @@ def register_commands(app: AsyncApp):
             await respond(f"⚠️ Lý do phải ít nhất 20 ký tự.")
             return
         user_id = command["user_id"]
+        logger.info("cmd_revoke user=%s finding_id=%d reason=%.80r", user_id, finding_id, reason)
         result = await revoke_finding(finding_id, reason, revoked_by=user_id)
         if result["ok"]:
             await respond(f"❌ Finding #{finding_id} đã bị revoke bởi <@{user_id}>")

@@ -126,12 +126,12 @@ AnalysisAgent: [gọi list_findings(severity=critical, status=pending_review)]
 
 ### Guardrails (4 lớp)
 
-| Layer | Where | What |
-|---|---|---|
-| L1 | webhook | `X-Webhook-Token` auth |
-| L2 | FastAPI | Pydantic schema validation |
-| L3 | processor | PII scrub (email, IP, secrets via detect-secrets) |
-| L4 | agent | Prompt injection guard (8 patterns) + 2000 char limit |
+| Layer | Where     | What                                                  |
+| ----- | --------- | ----------------------------------------------------- |
+| L1    | webhook   | `X-Webhook-Token` auth                                |
+| L2    | FastAPI   | Pydantic schema validation                            |
+| L3    | processor | PII scrub (email, IP, secrets via detect-secrets)     |
+| L4    | agent     | Prompt injection guard (8 patterns) + 2000 char limit |
 
 ### LangGraph Multi-Agent + Conversation Memory
 
@@ -189,20 +189,20 @@ Chi tiết spec: [`docs/spec/`](./docs/spec/README.md) · quyết định kiến
 
 ## Tech Stack
 
-| Layer | Công nghệ |
-|---|---|
-| **Runtime** | Python 3.13 |
-| **Web framework** | FastAPI 0.115 + Uvicorn |
-| **Database** | PostgreSQL 17 + **pgvector** (asyncpg, TIMESTAMPTZ) |
-| **ORM / Migration** | SQLAlchemy 2.0 async + Alembic |
-| **Agent framework** | **LangGraph** (ReAct subgraphs + supervisor routing) |
-| **RAG** | pgvector cosine search + embeddings (Gemini text-embedding-004), lexical fallback |
-| **LLM providers** | DeepSeek · Gemini · OpenAI · Anthropic (factory pattern) |
-| **Slack** | `slack-bolt` Socket Mode |
-| **HTTP client** | httpx (async) |
-| **Enrichment** | `cwe2` + OWASP Top 10 2021 mapping |
-| **Guardrails** | `detect-secrets` + regex PII scrub |
-| **Container** | Docker + Docker Compose (3 services) |
+| Layer               | Công nghệ                                                                         |
+| ------------------- | --------------------------------------------------------------------------------- |
+| **Runtime**         | Python 3.13                                                                       |
+| **Web framework**   | FastAPI 0.115 + Uvicorn                                                           |
+| **Database**        | PostgreSQL 17 + **pgvector** (asyncpg, TIMESTAMPTZ)                               |
+| **ORM / Migration** | SQLAlchemy 2.0 async + Alembic                                                    |
+| **Agent framework** | **LangGraph** (ReAct subgraphs + supervisor routing)                              |
+| **RAG**             | pgvector cosine search + embeddings (Gemini text-embedding-004), lexical fallback |
+| **LLM providers**   | DeepSeek · Gemini · OpenAI · Anthropic (factory pattern)                          |
+| **Slack**           | `slack-bolt` Socket Mode                                                          |
+| **HTTP client**     | httpx (async)                                                                     |
+| **Enrichment**      | `cwe2` + OWASP Top 10 2021 mapping                                                |
+| **Guardrails**      | `detect-secrets` + regex PII scrub                                                |
+| **Container**       | Docker + Docker Compose (3 services)                                              |
 
 ---
 
@@ -274,25 +274,25 @@ Swagger UI: `http://localhost:8000/docs`
 
 ## Biến môi trường
 
-| Biến | Mô tả | Bắt buộc |
-|---|---|---|
-| `DATABASE_URL` | PostgreSQL async URL | ✅ |
-| `POSTGRES_PASSWORD` | Password cho Docker Compose | ✅ |
-| `GITHUB_TOKEN` | Classic PAT (scope: `repo` + `workflow`) | ✅ |
-| `GITHUB_OWNER` | GitHub username/org | ✅ |
-| `GITHUB_REPO` | Tên repo chứa CI pipeline | ✅ |
-| `LLM_PROVIDER` | `deepseek` \| `gemini` \| `openai` \| `anthropic` | ✅ |
-| `DEEPSEEK_API_KEY` | DeepSeek API key | khi dùng DeepSeek |
-| `GEMINI_API_KEY` | Google AI Studio key | khi dùng Gemini |
-| `OPENAI_API_KEY` | OpenAI API key | khi dùng OpenAI |
-| `ANTHROPIC_API_KEY` | Anthropic API key | khi dùng Anthropic |
-| `SLACK_BOT_TOKEN` | `xoxb-...` OAuth token | ✅ |
-| `SLACK_APP_TOKEN` | `xapp-...` Socket Mode token | ✅ |
-| `SLACK_SIGNING_SECRET` | 32-char hex | ✅ |
-| `SLACK_NOTIFY_CHANNEL` | Channel nhận alert (vd: `#security-alerts`) | ✅ |
-| `CI_WEBHOOK_TOKEN` | Token xác thực webhook từ CI | Khuyên dùng |
-| `POLLING_INTERVAL_SECONDS` | Poll interval (default: 300) | — |
-| `POLLING_BRANCH` | Branch để poll (default: `main`) | — |
+| Biến                       | Mô tả                                             | Bắt buộc           |
+| -------------------------- | ------------------------------------------------- | ------------------ |
+| `DATABASE_URL`             | PostgreSQL async URL                              | ✅                 |
+| `POSTGRES_PASSWORD`        | Password cho Docker Compose                       | ✅                 |
+| `GITHUB_TOKEN`             | Classic PAT (scope: `repo` + `workflow`)          | ✅                 |
+| `GITHUB_OWNER`             | GitHub username/org                               | ✅                 |
+| `GITHUB_REPO`              | Tên repo chứa CI pipeline                         | ✅                 |
+| `LLM_PROVIDER`             | `deepseek` \| `gemini` \| `openai` \| `anthropic` | ✅                 |
+| `DEEPSEEK_API_KEY`         | DeepSeek API key                                  | khi dùng DeepSeek  |
+| `GEMINI_API_KEY`           | Google AI Studio key                              | khi dùng Gemini    |
+| `OPENAI_API_KEY`           | OpenAI API key                                    | khi dùng OpenAI    |
+| `ANTHROPIC_API_KEY`        | Anthropic API key                                 | khi dùng Anthropic |
+| `SLACK_BOT_TOKEN`          | `xoxb-...` OAuth token                            | ✅                 |
+| `SLACK_APP_TOKEN`          | `xapp-...` Socket Mode token                      | ✅                 |
+| `SLACK_SIGNING_SECRET`     | 32-char hex                                       | ✅                 |
+| `SLACK_NOTIFY_CHANNEL`     | Channel nhận alert (vd: `#security-alerts`)       | ✅                 |
+| `CI_WEBHOOK_TOKEN`         | Token xác thực webhook từ CI                      | Khuyên dùng        |
+| `POLLING_INTERVAL_SECONDS` | Poll interval (default: 300)                      | —                  |
+| `POLLING_BRANCH`           | Branch để poll (default: `main`)                  | —                  |
 
 ```bash
 # Tạo CI_WEBHOOK_TOKEN ngẫu nhiên

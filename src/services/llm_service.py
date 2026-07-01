@@ -1,37 +1,18 @@
 """
-Direct Gemini call for /explain — structured Vietnamese output.
-Not the agent loop; this is a single-turn analysis call.
+Single-turn LLM call for /explain — structured Vietnamese output.
+Uses the active LLM_PROVIDER (deepseek/openai/anthropic/gemini) via get_llm(),
+so it respects the same provider as the agent graph.
 """
 import json
 import logging
 
-from google import genai
+from langchain_core.messages import HumanMessage
 
-from ..core.config import settings
 from ..core.db import AsyncSessionLocal
+from ..llm.factory import get_llm
 from ..models.entities import Finding
 
 logger = logging.getLogger(__name__)
-
-_client: genai.Client | None = None
-
-
-def _gemini_client() -> genai.Client:
-    """Lazily build the google-genai client so import never requires a Gemini key.
-
-    Pin to the Gemini Developer API with an explicit key. Without a key the SDK would
-    fall back to ADC/OAuth and the Developer API rejects OAuth tokens with a confusing
-    ACCESS_TOKEN_TYPE_UNSUPPORTED 401 — fail loudly instead.
-    """
-    global _client
-    if _client is None:
-        if not settings.gemini_api_key:
-            raise RuntimeError(
-                "GEMINI_API_KEY is not set. Get a key (starts with 'AIza') from "
-                "https://aistudio.google.com/apikey"
-            )
-        _client = genai.Client(api_key=settings.gemini_api_key, vertexai=False)
-    return _client
 
 EXPLAIN_PROMPT = """Phân tích lỗ hổng bảo mật sau và trả về JSON với các trường:
 - explanation: giải thích lỗ hổng bằng tiếng Việt (2-3 câu)
@@ -64,14 +45,13 @@ async def explain_finding(finding_id: int) -> str:
         }, ensure_ascii=False))
 
         try:
-            response = await _gemini_client().aio.models.generate_content(
-                model=settings.gemini_model, contents=prompt
-            )
-            raw = (response.text or "").strip().lstrip("```json").rstrip("```").strip()
+            llm = get_llm(temperature=0)
+            response = await llm.ainvoke([HumanMessage(content=prompt)])
+            raw = (response.content or "").strip().lstrip("```json").rstrip("```").strip()
             analysis = json.loads(raw)
         except Exception:
-            logger.exception("Gemini explain failed for finding %s", finding_id)
-            return "❌ Gemini phân tích thất bại. Vui lòng thử lại."
+            logger.exception("explain_finding failed for finding %s", finding_id)
+            return "❌ LLM phân tích thất bại. Vui lòng thử lại."
 
         # Persist analysis
         f.ai_explanation = analysis.get("explanation")

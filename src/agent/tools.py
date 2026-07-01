@@ -3,6 +3,7 @@ Agent tool definitions — each function is exposed to Gemini as a callable tool
 The agent decides which tools to call based on user intent.
 """
 import json
+import logging
 import re
 from datetime import datetime, timezone
 
@@ -15,6 +16,8 @@ from ..core.config import settings
 from ..core.db import AsyncSessionLocal
 from ..models.entities import Finding
 from ..services import github_client as gh
+
+logger = logging.getLogger(__name__)
 
 _client: genai.Client | None = None
 
@@ -39,6 +42,7 @@ async def _gemini_generate(prompt: str) -> str:
 
 async def list_findings(severity: str | None = None, status: str | None = None, limit: int = 10) -> list[dict]:
     """Return findings filtered by severity and/or status."""
+    logger.debug("list_findings severity=%r status=%r limit=%d", severity, status, limit)
     async with AsyncSessionLocal() as db:
         q = select(Finding)
         if severity:
@@ -52,6 +56,7 @@ async def list_findings(severity: str | None = None, status: str | None = None, 
 
 async def get_finding(finding_id: int) -> dict | None:
     """Return full detail of a single finding."""
+    logger.debug("get_finding id=%d", finding_id)
     async with AsyncSessionLocal() as db:
         f = await db.get(Finding, finding_id)
         return _finding_to_dict(f) if f else None
@@ -59,33 +64,41 @@ async def get_finding(finding_id: int) -> dict | None:
 
 async def approve_finding(finding_id: int, reason: str, approved_by: str = "agent") -> dict:
     """Approve a finding after human confirmation."""
+    logger.info("approve_finding id=%d by=%r reason=%.80r", finding_id, approved_by, reason)
     async with AsyncSessionLocal() as db:
         f = await db.get(Finding, finding_id)
         if not f:
+            logger.warning("approve_finding id=%d not found", finding_id)
             return {"ok": False, "error": "not_found"}
         if f.status == "approved":
+            logger.warning("approve_finding id=%d already approved", finding_id)
             return {"ok": False, "error": "already_approved"}
         f.status = "approved"
         f.approved_by = approved_by
         f.approved_at = datetime.now(timezone.utc)
         f.approval_reason = reason
         await db.commit()
+        logger.info("approve_finding id=%d committed", finding_id)
         return {"ok": True, "finding_id": finding_id, "status": "approved"}
 
 
 async def revoke_finding(finding_id: int, reason: str, revoked_by: str = "agent") -> dict:
     """Revoke a previously approved finding."""
+    logger.info("revoke_finding id=%d by=%r reason=%.80r", finding_id, revoked_by, reason)
     async with AsyncSessionLocal() as db:
         f = await db.get(Finding, finding_id)
         if not f:
+            logger.warning("revoke_finding id=%d not found", finding_id)
             return {"ok": False, "error": "not_found"}
         if f.status == "revoked":
+            logger.warning("revoke_finding id=%d already revoked", finding_id)
             return {"ok": False, "error": "already_revoked"}
         f.status = "revoked"
         f.approved_by = revoked_by
         f.approved_at = datetime.now(timezone.utc)
         f.approval_reason = reason
         await db.commit()
+        logger.info("revoke_finding id=%d committed", finding_id)
         return {"ok": True, "finding_id": finding_id, "status": "revoked"}
 
 
@@ -176,7 +189,22 @@ async def create_fix_pr(finding_id: int, requested_by: str = "agent") -> dict:
     - Dependency CVE (Trivy/Snyk): tự parse package + fixed version → update package.json
     - Code finding (Semgrep/CodeQL): dùng Gemini generate patch → tạo PR với diff
     """
-    # 1. Load finding
+    from ..agent.hitl import request_confirmation
+    logger.info("create_fix_pr id=%d requested_by=%r", finding_id, requested_by)
+
+    # 1. Load finding first so we can surface a meaningful confirmation prompt.
+    async with AsyncSessionLocal() as db:
+        f = await db.get(Finding, finding_id)
+        if not f:
+            logger.warning("create_fix_pr id=%d not found", finding_id)
+            return {"ok": False, "error": "finding_not_found"}
+
+    request_confirmation(
+        "create_fix_pr",
+        f"Tạo PR fix finding #{finding_id} — {f.rule_id} ({f.severity})",
+    )
+
+    # Reload after resume (graph may have been suspended for a while).
     async with AsyncSessionLocal() as db:
         f = await db.get(Finding, finding_id)
         if not f:
@@ -195,12 +223,14 @@ async def create_fix_pr(finding_id: int, requested_by: str = "agent") -> dict:
         return {"ok": False, "error": f"branch_creation_failed: {e}"}
 
     # 2. Generate fix
+    logger.info("create_fix_pr id=%d tool=%r branch=%r", finding_id, tool, branch_name)
     if tool in ("trivy", "dependencycheck", "snyk"):
         result = await _fix_dependency(f, branch_name, finding_dict)
     else:
         result = await _fix_code(f, branch_name, finding_dict)
 
     if not result["ok"]:
+        logger.warning("create_fix_pr id=%d fix failed: %s", finding_id, result.get("error"))
         return result
 
     # 3. Create PR
@@ -215,8 +245,10 @@ async def create_fix_pr(finding_id: int, requested_by: str = "agent") -> dict:
                 row.fix_pr_branch = branch_name
                 row.fix_status = "pr_open"
                 await db.commit()
+        logger.info("create_fix_pr id=%d pr_url=%r", finding_id, pr_url)
         return {"ok": True, "pr_url": pr_url, "branch": branch_name}
     except Exception as e:
+        logger.exception("create_fix_pr id=%d pr_creation_failed", finding_id)
         return {"ok": False, "error": f"pr_creation_failed: {e}"}
 
 

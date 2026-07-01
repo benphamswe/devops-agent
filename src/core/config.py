@@ -54,13 +54,19 @@ class Settings(BaseSettings):
     similarity_top_k: int = 5             # RAG: max precedents retrieved per finding
     correlation_max_findings: int = 200   # correlation: max findings scanned per call
 
+    # Jina AI embeddings (free 1M tokens/month — https://jina.ai)
+    jina_api_key: str = ""
+
     # RAG retrieval backend
     rag_backend: str = "pgvector"            # pgvector | lexical
-    embedding_provider: str = "gemini"       # gemini | openai (must have the matching key)
-    embedding_model: str = "gemini-embedding-001"   # text-embedding-004 is retired (404)
-    embedding_dim: int = 768                 # gemini-embedding-001 native=3072, truncated via dimensions; openai 3-small=1536
-    # Gemini OpenAI-compatible embeddings endpoint (reuses gemini_api_key).
-    embedding_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
+    embedding_provider: str = "jina"         # jina | gemini | openai
+    embedding_model: str = "jina-embeddings-v3"
+    embedding_dim: int = 768                 # jina-embeddings-v3=768; openai 3-small=1536; gemini-embedding-001=768
+    # Base URL for non-OpenAI providers (jina, gemini).
+    embedding_base_url: str = "https://api.jina.ai/v1/"
+
+    # Context window management
+    agent_max_messages: int = 40
 
     # App
     app_env: str = "development"

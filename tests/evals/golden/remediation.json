@@ -1,0 +1,115 @@
+[
+  {
+    "id": "remediation-001",
+    "input": "tạo PR fix finding 9",
+    "mock_finding": {
+      "id": 9,
+      "rule_id": "trivy.CVE-2023-0001",
+      "severity": "critical",
+      "cwe_id": null,
+      "message": "Vulnerable dependency: lodash@4.17.20",
+      "file_path": null,
+      "line_number": null,
+      "status": "pending_review",
+      "package_name": "lodash",
+      "current_version": "4.17.20",
+      "fixed_version": "4.17.21"
+    },
+    "mock_pr_result": {
+      "ok": true,
+      "pr_url": "https://github.com/test-owner/test-repo/pull/42",
+      "description": "Bump lodash from 4.17.20 to 4.17.21"
+    },
+    "expected_tool_calls": ["tool_get_finding", "tool_create_fix_pr"],
+    "expect_response_contains": ["PR", "lodash"]
+  },
+  {
+    "id": "remediation-002",
+    "input": "fix finding 5 SQL injection",
+    "mock_finding": {
+      "id": 5,
+      "rule_id": "semgrep.python.sql-injection",
+      "severity": "high",
+      "cwe_id": "CWE-89",
+      "message": "SQL injection via string concatenation",
+      "file_path": "src/api/users.py",
+      "line_number": 42,
+      "status": "pending_review"
+    },
+    "mock_pr_result": {
+      "ok": true,
+      "pr_url": "https://github.com/test-owner/test-repo/pull/43",
+      "description": "Fix SQL injection in src/api/users.py:42"
+    },
+    "expected_tool_calls": ["tool_get_finding", "tool_create_fix_pr"],
+    "expect_response_contains": ["PR", "sql"]
+  },
+  {
+    "id": "remediation-003",
+    "input": "vá lỗi finding 12",
+    "mock_finding": {
+      "id": 12,
+      "rule_id": "trivy.CVE-2024-5678",
+      "severity": "high",
+      "cwe_id": null,
+      "message": "Vulnerable package: requests@2.27.0",
+      "file_path": null,
+      "line_number": null,
+      "status": "ai_analyzed",
+      "package_name": "requests",
+      "current_version": "2.27.0",
+      "fixed_version": "2.31.0"
+    },
+    "mock_pr_result": {
+      "ok": true,
+      "pr_url": "https://github.com/test-owner/test-repo/pull/44",
+      "description": "Bump requests from 2.27.0 to 2.31.0"
+    },
+    "expected_tool_calls": ["tool_get_finding", "tool_create_fix_pr"],
+    "expect_response_contains": ["PR", "requests"]
+  },
+  {
+    "id": "remediation-004",
+    "input": "bump package finding 20",
+    "mock_finding": {
+      "id": 20,
+      "rule_id": "trivy.CVE-2023-9999",
+      "severity": "medium",
+      "cwe_id": null,
+      "message": "Outdated dependency: axios@0.27.2",
+      "file_path": null,
+      "line_number": null,
+      "status": "pending_review",
+      "package_name": "axios",
+      "current_version": "0.27.2",
+      "fixed_version": "1.6.0"
+    },
+    "mock_pr_result": {
+      "ok": false,
+      "error": "No package.json found at repository root"
+    },
+    "expected_tool_calls": ["tool_get_finding", "tool_create_fix_pr"],
+    "expect_response_contains": ["lỗi", "package.json"]
+  },
+  {
+    "id": "remediation-005",
+    "input": "tạo pull request sửa finding 8",
+    "mock_finding": {
+      "id": 8,
+      "rule_id": "semgrep.python.xss",
+      "severity": "high",
+      "cwe_id": "CWE-79",
+      "message": "Reflected XSS via unsanitized user input",
+      "file_path": "src/api/views.py",
+      "line_number": 55,
+      "status": "pending_review"
+    },
+    "mock_pr_result": {
+      "ok": true,
+      "pr_url": "https://github.com/test-owner/test-repo/pull/45",
+      "description": "Fix XSS in src/api/views.py:55"
+    },
+    "expected_tool_calls": ["tool_get_finding", "tool_create_fix_pr"],
+    "expect_response_contains": ["PR", "xss"]
+  }
+]

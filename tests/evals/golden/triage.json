@@ -1,0 +1,105 @@
+[
+  {
+    "id": "triage-001",
+    "input": "phân loại finding #1",
+    "mock_finding": {
+      "id": 1,
+      "rule_id": "semgrep.python.sql-injection",
+      "severity": "high",
+      "cwe_id": "CWE-89",
+      "message": "SQL query built with string concatenation",
+      "file_path": "src/api/users.py",
+      "line_number": 42,
+      "ai_triage_verdict": null,
+      "status": "pending_review"
+    },
+    "mock_code_context": "cursor.execute(f\"SELECT * FROM users WHERE id={user_id}\")",
+    "expected_tool_calls": ["tool_get_finding", "tool_triage_finding"],
+    "expect_verdict_contains": ["true_positive", "sql"]
+  },
+  {
+    "id": "triage-002",
+    "input": "finding #2 có phải lỗi thật không",
+    "mock_finding": {
+      "id": 2,
+      "rule_id": "semgrep.python.hardcoded-secret",
+      "severity": "medium",
+      "cwe_id": "CWE-798",
+      "message": "Hardcoded secret detected",
+      "file_path": "tests/fixtures/test_data.py",
+      "line_number": 5,
+      "ai_triage_verdict": null,
+      "status": "pending_review"
+    },
+    "mock_code_context": "API_KEY = \"test_key_for_unit_tests_only\"",
+    "expected_tool_calls": ["tool_get_finding", "tool_triage_finding"],
+    "expect_verdict_contains": ["false_positive", "test"]
+  },
+  {
+    "id": "triage-003",
+    "input": "gom nhóm findings critical",
+    "mock_findings": [
+      {
+        "id": 3,
+        "rule_id": "CVE-2024-1234",
+        "severity": "critical",
+        "cwe_id": "CWE-79",
+        "message": "XSS via unescaped output",
+        "file_path": "src/api/render.py",
+        "line_number": 10,
+        "status": "pending_review"
+      },
+      {
+        "id": 4,
+        "rule_id": "CVE-2024-1234",
+        "severity": "critical",
+        "cwe_id": "CWE-79",
+        "message": "XSS via unescaped output",
+        "file_path": "src/api/template.py",
+        "line_number": 27,
+        "status": "pending_review"
+      }
+    ],
+    "expected_tool_calls": ["tool_correlate_findings"],
+    "expect_response_contains": ["group", "CVE-2024-1234"]
+  },
+  {
+    "id": "triage-004",
+    "input": "thẩm định finding #5",
+    "mock_finding": {
+      "id": 5,
+      "rule_id": "trivy.CVE-2023-5678",
+      "severity": "critical",
+      "cwe_id": null,
+      "message": "Vulnerable dependency detected",
+      "file_path": null,
+      "line_number": null,
+      "ai_triage_verdict": null,
+      "status": "pending_review",
+      "package_name": "requests",
+      "current_version": "2.27.0",
+      "fixed_version": "2.31.0"
+    },
+    "mock_code_context": null,
+    "expected_tool_calls": ["tool_get_finding", "tool_triage_finding"],
+    "expect_verdict_contains": ["true_positive", "critical"]
+  },
+  {
+    "id": "triage-005",
+    "input": "false positive không finding 6",
+    "mock_finding": {
+      "id": 6,
+      "rule_id": "semgrep.xss",
+      "severity": "medium",
+      "cwe_id": "CWE-79",
+      "message": "Potential XSS in template rendering",
+      "file_path": "src/api/views.py",
+      "line_number": 88,
+      "ai_triage_verdict": null,
+      "status": "pending_review"
+    },
+    "mock_code_context": "return render_template('safe.html', data=escape(user_input))",
+    "expected_tool_calls": ["tool_get_finding", "tool_triage_finding"],
+    "expect_verdict_contains": []
+  }
+]
