@@ -53,7 +53,7 @@ def register_events(app: AsyncApp):
             await client.reactions_remove(channel=event["channel"], timestamp=event["ts"], name="thinking_face")
             interrupt_val = exc.args[0][0].value if exc.args and exc.args[0] else {}
             msg = interrupt_val.get("message", "Xác nhận tiếp tục?")
-            msg += "\n_(Trả lời *ok* hoặc *xác nhận* để tiếp tục, hoặc bắt đầu câu hỏi mới để hủy.)_"
+            msg += "\nNhập: ok  |  xác nhận  |  có  — để tiếp tục. Hoặc bắt đầu câu hỏi mới để hủy."
             await say(msg, thread_ts=event["ts"])
             return
         except Exception:
@@ -155,7 +155,7 @@ def register_events(app: AsyncApp):
                 except GraphInterrupt as exc:
                     interrupt_val = exc.args[0][0].value if exc.args and exc.args[0] else {}
                     reply = interrupt_val.get("message", "Xác nhận tiếp tục?") + \
-                            "\n_(Trả lời *ok* hoặc *xác nhận* để tiếp tục, hoặc bắt đầu câu hỏi mới để hủy.)_"
+                            "\nNhập: ok  |  xác nhận  |  có  — để tiếp tục. Hoặc bắt đầu câu hỏi mới để hủy."
         except Exception:
             logger.exception("Agent message error")
             reply = "❌ Agent gặp lỗi. Vui lòng thử lại."

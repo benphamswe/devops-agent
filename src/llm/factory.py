@@ -9,8 +9,6 @@ Thêm provider mới:
 """
 from __future__ import annotations
 
-from typing import Callable
-
 from langchain_core.language_models import BaseChatModel
 
 from ..core.config import settings

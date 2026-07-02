@@ -6,21 +6,15 @@ Falls back to ["analysis"] if the LLM call fails.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
-from typing import Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
 
 VALID_AGENTS = {"analysis", "remediation", "audit", "triage"}
-
-
-class RouterDecision(BaseModel):
-    agents: list[Literal["analysis", "remediation", "audit", "triage"]]
-    reasoning: str
 
 
 SUPERVISOR_SYSTEM = """Bạn là supervisor của một hệ thống multi-agent bảo mật.
@@ -48,12 +42,16 @@ class SupervisorRouter:
             HumanMessage(content=f"Message: {message}"),
         ]
         try:
-            structured = self._llm.with_structured_output(RouterDecision)
-            decision = await structured.ainvoke(prompt)
-            agents = [a for a in decision.agents if a in VALID_AGENTS]
+            response = await self._llm.ainvoke(prompt)
+            raw = (response.content or "").strip()
+            # Strip markdown fences if present
+            raw = re.sub(r"^```(?:json)?\s*", "", raw)
+            raw = re.sub(r"\s*```$", "", raw.strip())
+            data = json.loads(raw)
+            agents = [a for a in (data.get("agents") or []) if a in VALID_AGENTS]
             if not agents:
                 agents = ["analysis"]
-            logger.info("Supervisor routed to %s: %s", agents, decision.reasoning)
+            logger.info("Supervisor routed to %s: %s", agents, data.get("reasoning", ""))
             return agents
         except Exception:
             logger.warning("Supervisor LLM failed, falling back to analysis", exc_info=True)

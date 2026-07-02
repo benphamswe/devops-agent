@@ -85,10 +85,8 @@ async def tool_approve_finding(
     reason: str,
     config: RunnableConfig,
 ) -> dict:
-    """Approve a security finding after explicit user confirmation.
-    reason must be at least 20 characters."""
-    from .hitl import request_confirmation
-    request_confirmation("approve_finding", f"Approve finding #{finding_id}: {reason[:80]}")
+    """Approve a security finding. reason must be at least 20 characters — this
+    serves as both confirmation and the stored audit trail."""
     user_id = (config.get("configurable") or {}).get("user_id", "unknown")
     return await approve_finding(finding_id, reason, approved_by=user_id)
 
@@ -99,9 +97,8 @@ async def tool_revoke_finding(
     reason: str,
     config: RunnableConfig,
 ) -> dict:
-    """Revoke a previously approved finding after explicit user confirmation."""
-    from .hitl import request_confirmation
-    request_confirmation("revoke_finding", f"Revoke finding #{finding_id}: {reason[:80]}")
+    """Revoke a previously approved finding. reason must be at least 20 characters —
+    this serves as both confirmation and the stored audit trail."""
     user_id = (config.get("configurable") or {}).get("user_id", "unknown")
     return await revoke_finding(finding_id, reason, revoked_by=user_id)
 
