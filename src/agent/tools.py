@@ -3,16 +3,21 @@ Agent tool definitions — each function is exposed to Gemini as a callable tool
 The agent decides which tools to call based on user intent.
 """
 import json
+import logging
 import re
 from datetime import datetime, timezone
 
+import httpx
+
 from google import genai
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..core.config import settings
 from ..core.db import AsyncSessionLocal
 from ..models.entities import Finding
 from ..services import github_client as gh
+
+logger = logging.getLogger(__name__)
 
 _client: genai.Client | None = None
 
@@ -37,6 +42,7 @@ async def _gemini_generate(prompt: str) -> str:
 
 async def list_findings(severity: str | None = None, status: str | None = None, limit: int = 10) -> list[dict]:
     """Return findings filtered by severity and/or status."""
+    logger.debug("list_findings severity=%r status=%r limit=%d", severity, status, limit)
     async with AsyncSessionLocal() as db:
         q = select(Finding)
         if severity:
@@ -50,6 +56,7 @@ async def list_findings(severity: str | None = None, status: str | None = None, 
 
 async def get_finding(finding_id: int) -> dict | None:
     """Return full detail of a single finding."""
+    logger.debug("get_finding id=%d", finding_id)
     async with AsyncSessionLocal() as db:
         f = await db.get(Finding, finding_id)
         return _finding_to_dict(f) if f else None
@@ -57,33 +64,39 @@ async def get_finding(finding_id: int) -> dict | None:
 
 async def approve_finding(finding_id: int, reason: str, approved_by: str = "agent") -> dict:
     """Approve a finding after human confirmation."""
+    logger.info("approve_finding id=%d by=%r reason=%.80r", finding_id, approved_by, reason)
     async with AsyncSessionLocal() as db:
         f = await db.get(Finding, finding_id)
         if not f:
+            logger.warning("approve_finding id=%d not found", finding_id)
             return {"ok": False, "error": "not_found"}
         if f.status == "approved":
+            logger.warning("approve_finding id=%d already approved", finding_id)
             return {"ok": False, "error": "already_approved"}
         f.status = "approved"
         f.approved_by = approved_by
         f.approved_at = datetime.now(timezone.utc)
         f.approval_reason = reason
         await db.commit()
+        logger.info("approve_finding id=%d committed", finding_id)
         return {"ok": True, "finding_id": finding_id, "status": "approved"}
 
 
 async def revoke_finding(finding_id: int, reason: str, revoked_by: str = "agent") -> dict:
     """Revoke a previously approved finding."""
+    logger.info("revoke_finding id=%d by=%r reason=%.80r", finding_id, revoked_by, reason)
     async with AsyncSessionLocal() as db:
         f = await db.get(Finding, finding_id)
         if not f:
+            logger.warning("revoke_finding id=%d not found", finding_id)
             return {"ok": False, "error": "not_found"}
         if f.status == "revoked":
+            logger.warning("revoke_finding id=%d already revoked", finding_id)
             return {"ok": False, "error": "already_revoked"}
         f.status = "revoked"
-        f.approved_by = revoked_by
-        f.approved_at = datetime.now(timezone.utc)
-        f.approval_reason = reason
+        f.approval_reason = f"[revoked by {revoked_by}] {reason}"
         await db.commit()
+        logger.info("revoke_finding id=%d committed", finding_id)
         return {"ok": True, "finding_id": finding_id, "status": "revoked"}
 
 
@@ -174,7 +187,22 @@ async def create_fix_pr(finding_id: int, requested_by: str = "agent") -> dict:
     - Dependency CVE (Trivy/Snyk): tự parse package + fixed version → update package.json
     - Code finding (Semgrep/CodeQL): dùng Gemini generate patch → tạo PR với diff
     """
-    # 1. Load finding
+    from ..agent.hitl import request_confirmation
+    logger.info("create_fix_pr id=%d requested_by=%r", finding_id, requested_by)
+
+    # 1. Load finding first so we can surface a meaningful confirmation prompt.
+    async with AsyncSessionLocal() as db:
+        f = await db.get(Finding, finding_id)
+        if not f:
+            logger.warning("create_fix_pr id=%d not found", finding_id)
+            return {"ok": False, "error": "finding_not_found"}
+
+    request_confirmation(
+        "create_fix_pr",
+        f"Tạo PR fix finding #{finding_id} — {f.rule_id} ({f.severity})",
+    )
+
+    # Reload after resume (graph may have been suspended for a while).
     async with AsyncSessionLocal() as db:
         f = await db.get(Finding, finding_id)
         if not f:
@@ -193,12 +221,14 @@ async def create_fix_pr(finding_id: int, requested_by: str = "agent") -> dict:
         return {"ok": False, "error": f"branch_creation_failed: {e}"}
 
     # 2. Generate fix
+    logger.info("create_fix_pr id=%d tool=%r branch=%r", finding_id, tool, branch_name)
     if tool in ("trivy", "dependencycheck", "snyk"):
         result = await _fix_dependency(f, branch_name, finding_dict)
     else:
         result = await _fix_code(f, branch_name, finding_dict)
 
     if not result["ok"]:
+        logger.warning("create_fix_pr id=%d fix failed: %s", finding_id, result.get("error"))
         return result
 
     # 3. Create PR
@@ -213,8 +243,10 @@ async def create_fix_pr(finding_id: int, requested_by: str = "agent") -> dict:
                 row.fix_pr_branch = branch_name
                 row.fix_status = "pr_open"
                 await db.commit()
+        logger.info("create_fix_pr id=%d pr_url=%r", finding_id, pr_url)
         return {"ok": True, "pr_url": pr_url, "branch": branch_name}
     except Exception as e:
+        logger.exception("create_fix_pr id=%d pr_creation_failed", finding_id)
         return {"ok": False, "error": f"pr_creation_failed: {e}"}
 
 
@@ -222,30 +254,33 @@ async def _fix_dependency(f: Finding, branch: str, finding_dict: dict) -> dict:
     """Parse fixed version từ Trivy/Snyk message và update package.json."""
     msg = f.message or ""
 
-    # Parse fixed version từ Trivy message format
-    fixed_match = re.search(r"Fixed Version:\s*([\d.]+)", msg)
-    pkg_match = re.search(r"Package:\s*(\S+)", msg)
+    # Parse package, installed version, and fixed version from Trivy/Snyk message.
+    fixed_match = re.search(r"Fixed Version:\s*([\d][^\s,]+)", msg)
+    vuln_match  = re.search(r"Installed Version:\s*([\d][^\s,]+)", msg)
+    pkg_match   = re.search(r"Package:\s*(\S+)", msg)
 
     if not fixed_match or not pkg_match:
-        # Dùng Gemini để extract nếu regex không match
-        prompt = f"""Extract package name and fixed version from this vulnerability message.
-Return JSON only: {{"package": "name", "fixed_version": "x.y.z"}}
+        # Fall back to Gemini when regex does not match.
+        prompt = f"""Extract package name, installed (vulnerable) version, and fixed version from this vulnerability message.
+Return JSON only: {{"package": "name", "installed_version": "x.y.z", "fixed_version": "x.y.z"}}
 Message: {msg[:500]}"""
         try:
             raw = (await _gemini_generate(prompt)).lstrip("```json").rstrip("```").strip()
             data = json.loads(raw)
-            pkg_name = data.get("package", "")
-            fixed_ver = data.get("fixed_version", "")
+            pkg_name    = data.get("package", "")
+            fixed_ver   = data.get("fixed_version", "")
+            vuln_ver    = data.get("installed_version", "")
         except Exception:
             return {"ok": False, "error": "cannot_parse_fixed_version"}
     else:
-        pkg_name = pkg_match.group(1).strip()
+        pkg_name  = pkg_match.group(1).strip()
         fixed_ver = fixed_match.group(1).strip()
+        vuln_ver  = vuln_match.group(1).strip() if vuln_match else ""
 
     if not pkg_name or not fixed_ver:
         return {"ok": False, "error": "missing_package_or_version"}
 
-    # Tìm package.json trong repo (thử be/ và fe/ trước)
+    # Pass 1: package is a direct dependency — bump the declared version.
     for pkg_path in ("be/package.json", "fe/package.json", "package.json"):
         try:
             file_data = await gh.get_file(pkg_path, branch)
@@ -273,7 +308,293 @@ Message: {msg[:500]}"""
         except Exception:
             continue
 
-    return {"ok": False, "error": "package_not_found_in_any_package_json"}
+    # Pass 2: transitive dependency — three-strategy fallback.
+    return await _fix_transitive_dependency(f, branch, pkg_name, fixed_ver, vuln_ver)
+
+
+# ---------------------------------------------------------------------------
+# Transitive dependency helpers
+# ---------------------------------------------------------------------------
+
+# Candidate locations for package.json — checked in priority order.
+# Root comes last so monorepos with be/ or fe/ manifests are found first,
+# but overrides always land in the first file that actually exists.
+_PKG_JSON_PATHS = ("be/package.json", "fe/package.json", "package.json")
+
+
+def _parse_semver(ver: str) -> tuple[int, int, int]:
+    """Parse 'major.minor.patch[-tag]' → (major, minor, patch). Returns (0,0,0) on failure."""
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)", ver.strip().lstrip("^~>=<"))
+    if not m:
+        return (0, 0, 0)
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+async def _detect_lockfile_type(branch: str) -> str:
+    """Return 'pnpm', 'yarn', or 'npm' based on which lockfile exists at repo root."""
+    for filename, ltype in (
+        ("pnpm-lock.yaml", "pnpm"),
+        ("yarn.lock", "yarn"),
+        ("package-lock.json", "npm"),
+    ):
+        try:
+            await gh.get_file(filename, branch)
+            return ltype
+        except Exception:
+            continue
+    return "pnpm"
+
+
+async def _npm_same_major_fix(pkg_name: str, vulnerable_ver: str) -> str | None:
+    """Strategy 1: query npm registry for the lowest patched version in the same major.
+
+    Returns a version string if a same-major fix exists, None otherwise.
+    """
+    vuln = _parse_semver(vulnerable_ver)
+    if vuln == (0, 0, 0):
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                f"https://registry.npmjs.org/{pkg_name}",
+                headers={"Accept": "application/json"},
+            )
+            resp.raise_for_status()
+            all_versions = resp.json().get("versions", {})
+    except Exception:
+        return None
+
+    candidates: list[tuple[int, int, int, str]] = []
+    for ver_str in all_versions:
+        parsed = _parse_semver(ver_str)
+        if parsed[0] == vuln[0] and parsed > vuln:
+            candidates.append((*parsed, ver_str))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[0][3]
+
+
+def _parents_from_pnpm(content: str, pkg_name: str) -> list[str]:
+    """Return package names that directly depend on pkg_name in a pnpm lockfile."""
+    try:
+        import yaml
+        data = yaml.safe_load(content)
+    except Exception:
+        return []
+    parents: list[str] = []
+    for section_key in ("packages", "snapshots"):
+        for pkg_key, pkg_data in (data.get(section_key) or {}).items():
+            if not isinstance(pkg_data, dict):
+                continue
+            if pkg_name in (pkg_data.get("dependencies") or {}):
+                # pkg_key is like "/express@4.18.0" or "express@4.18.0"
+                name = pkg_key.lstrip("/").split("@")[0].split("/")[-1]
+                if name and name != pkg_name:
+                    parents.append(name)
+    return list(dict.fromkeys(parents))
+
+
+def _parents_from_npm(content: str, pkg_name: str) -> list[str]:
+    """Return package names that directly depend on pkg_name in a package-lock.json."""
+    try:
+        data = json.loads(content)
+    except Exception:
+        return []
+    parents: list[str] = []
+    for path, pkg_data in (data.get("packages") or {}).items():
+        if not isinstance(pkg_data, dict):
+            continue
+        deps = {**pkg_data.get("dependencies", {}), **pkg_data.get("requires", {})}
+        if pkg_name in deps:
+            name = path.rstrip("/").split("/")[-1]
+            if name and name != pkg_name:
+                parents.append(name)
+    return list(dict.fromkeys(parents))
+
+
+def _parents_from_yarn(content: str, pkg_name: str) -> list[str]:
+    """Return package names that directly depend on pkg_name in a yarn.lock."""
+    parents: list[str] = []
+    current: str | None = None
+    in_deps = False
+    for line in content.splitlines():
+        if line and not line.startswith(" ") and not line.startswith("#") and line.endswith(":"):
+            current = line.split("@")[0].lstrip('"').strip() or None
+            in_deps = False
+        elif line.strip() == "dependencies:":
+            in_deps = True
+        elif in_deps and line.startswith("    "):
+            dep_name = line.strip().split(" ")[0].strip('"')
+            if dep_name == pkg_name and current and current != pkg_name:
+                parents.append(current)
+        elif not line.strip():
+            in_deps = False
+    return list(dict.fromkeys(parents))
+
+
+async def _find_direct_parent(branch: str, pkg_name: str) -> str | None:
+    """Strategy 2: find the direct dependency (declared in package.json) that
+    transitively pulls in pkg_name by cross-referencing the lockfile parents."""
+    lockfile_parsers = [
+        ("pnpm-lock.yaml", _parents_from_pnpm),
+        ("yarn.lock", _parents_from_yarn),
+        ("package-lock.json", _parents_from_npm),
+    ]
+    lockfile_parents: list[str] = []
+    for filename, parser in lockfile_parsers:
+        try:
+            file_data = await gh.get_file(filename, branch)
+            lockfile_parents = parser(file_data["content"], pkg_name)
+            break
+        except Exception:
+            continue
+
+    if not lockfile_parents:
+        return None
+
+    # Find which of those parents is a *direct* dependency in package.json.
+    for pkg_path in _PKG_JSON_PATHS:
+        try:
+            file_data = await gh.get_file(pkg_path, branch)
+            pkg_json = json.loads(file_data["content"])
+            direct = {
+                **pkg_json.get("dependencies", {}),
+                **pkg_json.get("devDependencies", {}),
+            }
+            for parent in lockfile_parents:
+                if parent in direct:
+                    return parent
+        except Exception:
+            continue
+    return None
+
+
+async def _npm_latest_version(pkg_name: str) -> str | None:
+    """Return the latest stable version of a package from the npm registry."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                f"https://registry.npmjs.org/{pkg_name}/latest",
+                headers={"Accept": "application/json"},
+            )
+            resp.raise_for_status()
+            return resp.json().get("version")
+    except Exception:
+        return None
+
+
+async def _apply_override(
+    f: Finding, branch: str, pkg_name: str, version: str, ltype: str, warn_breaking: bool
+) -> dict:
+    """Write a version override into the first package.json found in _PKG_JSON_PATHS."""
+    file_data: dict | None = None
+    found_path: str = ""
+    for candidate in _PKG_JSON_PATHS:
+        try:
+            file_data = await gh.get_file(candidate, branch)
+            found_path = candidate
+            break
+        except Exception:
+            continue
+
+    if file_data is None:
+        return {
+            "ok": False,
+            "error": f"cannot_read_root_package_json (tried: {', '.join(_PKG_JSON_PATHS)})",
+        }
+
+    pkg_json = json.loads(file_data["content"])
+
+    if ltype == "pnpm":
+        pkg_json.setdefault("pnpm", {}).setdefault("overrides", {})[pkg_name] = f"^{version}"
+        key_path = "pnpm.overrides"
+    elif ltype == "yarn":
+        pkg_json.setdefault("resolutions", {})[pkg_name] = f"^{version}"
+        key_path = "resolutions"
+    else:
+        pkg_json.setdefault("overrides", {})[pkg_name] = f"^{version}"
+        key_path = "overrides"
+
+    await gh.update_file(
+        found_path, branch, json.dumps(pkg_json, indent=2) + "\n", file_data["sha"],
+        f"fix(deps): override transitive {pkg_name} to {version} (#{f.id} {f.rule_id})"
+    )
+
+    warning = (
+        " BREAKING: fixed version is a major bump — test compatibility after merge."
+        if warn_breaking else ""
+    )
+    return {
+        "ok": True,
+        "description": (
+            f"`{pkg_name}` là transitive dependency — đã thêm `{key_path}` "
+            f"`^{version}` vào `{found_path}`. Chạy lại lockfile sau khi merge.{warning}"
+        ),
+    }
+
+
+async def _fix_transitive_dependency(
+    f: Finding, branch: str, pkg_name: str, fixed_ver: str, vulnerable_ver: str = ""
+) -> dict:
+    """Three-strategy fix for transitive (indirect) dependencies.
+
+    Strategy 1 — Same-major patch: query npm for a fix within the same major
+    version as the vulnerable one. Safe to override — no breaking API changes.
+
+    Strategy 2 — Update the parent: find the direct dependency that pulls in
+    pkg_name and bump it to latest. The parent owns its internal API contract.
+
+    Strategy 3 — Force override with breaking-change warning: no same-major
+    patch and no identifiable parent. Override to the Trivy fixed version and
+    warn the developer to verify compatibility.
+    """
+    ltype = await _detect_lockfile_type(branch)
+    vuln_major  = _parse_semver(vulnerable_ver)[0]
+    fixed_major = _parse_semver(fixed_ver)[0]
+
+    # Strategy 1: same-major fix exists → safe override.
+    if vulnerable_ver and vuln_major == fixed_major:
+        return await _apply_override(f, branch, pkg_name, fixed_ver, ltype, warn_breaking=False)
+
+    same_major_ver = await _npm_same_major_fix(pkg_name, vulnerable_ver) if vulnerable_ver else None
+    if same_major_ver:
+        return await _apply_override(f, branch, pkg_name, same_major_ver, ltype, warn_breaking=False)
+
+    # Strategy 2: bump the direct dependency that pulls in the vulnerable package.
+    parent = await _find_direct_parent(branch, pkg_name)
+    if parent:
+        latest_parent = await _npm_latest_version(parent)
+        if latest_parent:
+            for pkg_path in ("package.json", "be/package.json", "fe/package.json"):
+                try:
+                    file_data = await gh.get_file(pkg_path, branch)
+                    pkg_json   = json.loads(file_data["content"])
+                    updated    = False
+                    for section in ("dependencies", "devDependencies"):
+                        if parent in pkg_json.get(section, {}):
+                            pkg_json[section][parent] = f"^{latest_parent}"
+                            updated = True
+                            break
+                    if not updated:
+                        continue
+                    await gh.update_file(
+                        pkg_path, branch, json.dumps(pkg_json, indent=2) + "\n", file_data["sha"],
+                        f"fix(deps): bump {parent} to {latest_parent} to resolve {pkg_name} CVE (#{f.id})"
+                    )
+                    return {
+                        "ok": True,
+                        "description": (
+                            f"`{pkg_name}` là transitive dependency của `{parent}` — "
+                            f"đã bump `{parent}` → `^{latest_parent}` trong `{pkg_path}`. "
+                            f"Chạy lại lockfile sau khi merge."
+                        ),
+                    }
+                except Exception:
+                    continue
+
+    # Strategy 3: no same-major patch, no identifiable parent — force override with warning.
+    return await _apply_override(f, branch, pkg_name, fixed_ver, ltype, warn_breaking=True)
 
 
 async def _fix_code(f: Finding, branch: str, finding_dict: dict) -> dict:
@@ -326,12 +647,18 @@ Chỉ fix đúng lỗ hổng, không thay đổi logic khác."""
 async def get_stats() -> dict:
     """Return aggregate counts by severity and status."""
     async with AsyncSessionLocal() as db:
-        all_findings = (await db.execute(select(Finding))).scalars().all()
-        stats: dict = {"total": len(all_findings), "by_severity": {}, "by_status": {}}
-        for f in all_findings:
-            stats["by_severity"][f.severity] = stats["by_severity"].get(f.severity, 0) + 1
-            stats["by_status"][f.status] = stats["by_status"].get(f.status, 0) + 1
-        return stats
+        total = (await db.execute(select(func.count()).select_from(Finding))).scalar_one()
+        severity_rows = (await db.execute(
+            select(Finding.severity, func.count()).group_by(Finding.severity)
+        )).all()
+        status_rows = (await db.execute(
+            select(Finding.status, func.count()).group_by(Finding.status)
+        )).all()
+        return {
+            "total": total,
+            "by_severity": {row[0]: row[1] for row in severity_rows},
+            "by_status": {row[0]: row[1] for row in status_rows},
+        }
 
 
 # --- Gemini function declarations (passed to model) ---

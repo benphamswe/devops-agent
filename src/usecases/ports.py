@@ -120,3 +120,28 @@ class EmbeddingGateway(ABC):
     def available(self) -> bool:
         """Whether an embedding provider is configured (callers fall back if not)."""
         ...
+
+
+class AgentMemoryStore(ABC):
+    """Port for persisting and retrieving cross-session episodic memories.
+
+    Implementations own the session and queries; use cases depend on this
+    interface so they remain independent of the storage backend.
+    """
+
+    @abstractmethod
+    async def save(self, key: str, value: str, user_id: str, thread_id: str) -> None:
+        """Insert a new memory entry.
+
+        key    -- structured identifier (e.g. "finding:42:verdict", "rule:semgrep.sql-injection")
+        value  -- human-readable decision summary, stored verbatim
+        """
+        ...
+
+    @abstractmethod
+    async def search(self, query: str, limit: int = 5) -> list[dict]:
+        """Return up to *limit* memories whose value contains *query* (case-insensitive).
+
+        Each dict has keys: key, value, user_id, created_at.
+        """
+        ...

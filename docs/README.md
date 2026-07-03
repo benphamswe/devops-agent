@@ -1,76 +1,76 @@
 # Documentation — DevSec Agent
 
-AI-powered DevSecOps agent: nhận SAST findings từ CI/CD, phân tích bằng LangGraph multi-agent, tương tác qua Slack, tự tạo PR fix.
+AI-powered DevSecOps agent: ingests SAST findings from CI/CD, analyzes them with a LangGraph multi-agent, interacts via Slack, and automatically creates fix PRs.
 
 ---
 
 ## Index
 
-| Doc | Nội dung |
+| Doc | Contents |
 |---|---|
 | [architecture.md](./architecture.md) | System diagram, component breakdown, data model SQL, tech stack, security design |
-| [flows.md](./flows.md) | Luồng hoạt động chi tiết từng tính năng: Ingest, Poller, Chat Agent, Fix PR, Approve/Revoke, PR Review Bot |
-| [getting-started.md](./getting-started.md) | A→Z: lấy GitHub token, LLM API keys, tạo Slack app, chạy Docker, expose tunnel, test |
-| [api-reference.md](./api-reference.md) | REST endpoints, slash commands, agent tools, create_fix_pr flow chi tiết |
-| [pr-review-bot.md](./pr-review-bot.md) | PR Review Bot: luồng hoạt động, HMAC auth, so sánh với các hệ thống khác |
-| [integration-essay.md](./integration-essay.md) | Kết nối với repo essay: workflow, secrets, artifacts, data flow |
-| [spec/](./spec/README.md) | Spec-driven design cho 4 năng lực agent: triage tự động, verify fix PR, RAG, correlation |
-| [adr/](./adr/0001-agent-intelligence-layering.md) | Architecture Decision Records: layering, mở rộng schema, RAG không cần vector DB |
+| [flows.md](./flows.md) | Detailed flow for each feature: Ingest, Poller, Chat Agent, Fix PR, Approve/Revoke, PR Review Bot |
+| [getting-started.md](./getting-started.md) | A to Z: GitHub token, LLM API keys, Slack app setup, Docker, tunnel, testing |
+| [api-reference.md](./api-reference.md) | REST endpoints, slash commands, agent tools, create_fix_pr flow in detail |
+| [pr-review-bot.md](./pr-review-bot.md) | PR Review Bot: flow, HMAC auth, comparison with other systems |
+| [integration-essay.md](./integration-essay.md) | Integration with the essay repo: workflow, secrets, artifacts, data flow |
+| [spec/](./spec/README.md) | Spec-driven design for 4 agent capabilities: auto triage, verify fix PR, RAG, correlation |
+| [adr/](./adr/0001-agent-intelligence-layering.md) | Architecture Decision Records: layering, schema extension, RAG without a vector DB |
 
 ---
 
 ## Quick Start
 
 ```bash
-cp .env.example .env    # điền LLM_PROVIDER + keys
+cp .env.example .env    # fill in LLM_PROVIDER + keys
 docker compose up --build
 curl http://localhost:8000/health
 # → {"status":"ok"}
 ```
 
-Xem [getting-started.md](./getting-started.md) để biết cách lấy từng token.
+See [getting-started.md](./getting-started.md) for instructions on obtaining each token.
 
 ---
 
 ## Capabilities
 
-| Tính năng | Mô tả |
+| Feature | Description |
 |---|---|
-| **Auto ingest** | Webhook từ GitHub Actions → kéo SARIF artifacts → parse → enrich (CWE/CVSS/OWASP) → dedup SHA-256 → PostgreSQL |
-| **GitHub Poller** | Fallback poll mỗi 5 phút, delta từ `MAX(github_run_id)` |
-| **Guardrails 4 lớp** | Webhook auth → Pydantic → PII scrub (detect-secrets) → injection guard (8 patterns) |
+| **Auto ingest** | Webhook from GitHub Actions → pull SARIF artifacts → parse → enrich (CWE/CVSS/OWASP) → dedup SHA-256 → PostgreSQL |
+| **GitHub Poller** | Fallback poll every 5 minutes, delta from `MAX(github_run_id)` |
+| **4-layer guardrails** | Webhook auth → Pydantic → PII scrub (detect-secrets) → injection guard (8 patterns) |
 | **Multi-agent chat** | Free-text Slack → keyword router → AnalysisAgent / RemediationAgent / AuditAgent / TriageAgent |
-| **Triage tự động** | Đọc mã nguồn + tiền lệ (RAG) → verdict true/false positive + lý do (đề xuất, không tự đổi status) |
-| **Verify fix PR** | Sau khi tạo PR fix → kiểm chứng dependency bump / vùng code đã đổi → `fix_status` |
-| **RAG findings history** | Truy hồi các finding tương tự đã xử lý để agent nhất quán theo thời gian |
-| **Correlation** | Gom các finding cùng nguyên nhân gốc thành 1 nhóm để giảm nhiễu trùng lặp |
-| **Conversation memory** | LangGraph checkpointing — mỗi Slack thread có memory riêng, agent nhớ context qua nhiều tin nhắn |
-| **Pluggable LLM** | DeepSeek · Gemini · OpenAI · Anthropic — đổi provider = 1 dòng `.env` |
-| **Auto fix PR** | `tạo PR fix finding <id>` → bump version / patch code → GitHub PR tự động |
-| **PR Review Bot** | Mở PR → GitHub webhook → query findings → LLM review → auto comment lên PR (< 30 giây) |
-| **Slack-native** | Socket Mode — không cần public URL, không cần frontend |
-| **Audit trail** | approve/revoke lưu: ai, lúc nào, lý do (min 20 chars) |
+| **Auto triage** | Reads source code + history (RAG) → verdict true/false positive + reason (suggests only, does not change status) |
+| **Verify fix PR** | After creating a fix PR → verifies dependency bump / changed code region → `fix_status` |
+| **RAG findings history** | Retrieves similar previously resolved findings so the agent stays consistent over time |
+| **Correlation** | Groups findings sharing the same root cause into one cluster to reduce duplicate noise |
+| **Conversation memory** | LangGraph checkpointing — each Slack thread has its own memory, agent retains context across messages |
+| **Pluggable LLM** | DeepSeek · Gemini · OpenAI · Anthropic — switching providers = 1 line in `.env` |
+| **Auto fix PR** | "create a fix PR for finding \<id\>" → bump version / patch code → GitHub PR automatically |
+| **PR Review Bot** | Open PR → GitHub webhook → query findings → LLM review → auto comment on PR (< 30 seconds) |
+| **Slack-native** | Socket Mode — no public URL required, no frontend |
+| **Audit trail** | approve/revoke records: who, when, reason (min 20 chars) |
 
 ---
 
 ## Architecture Summary
 
 ```
-GitHub Actions (Trivy + Semgrep + Snyk)          Developer mở Pull Request
+GitHub Actions (Trivy + Semgrep + Snyk)          Developer opens Pull Request
         │ POST /webhook/pipeline-complete                  │
-        │ (+poller fallback mỗi 5 phút)                   │ POST /webhook/github
+        │ (+poller fallback every 5 minutes)               │ POST /webhook/github
         ▼                                                  ▼
 FastAPI Gateway → asyncio background          PR Reviewer Service
-        ↓                                       ↓ query findings cho files thay đổi
+        ↓                                       ↓ query findings for changed files
 Normalizer → Enricher → Guardrails L3          ↓ LLM generate review comment
-        ↓ dedup → PostgreSQL                   ↓ POST comment lên GitHub PR
+        ↓ dedup → PostgreSQL                   ↓ POST comment to GitHub PR
 Slack notify (#security-alerts)
         ↓
-Developer chat trong Slack
+Developer chat in Slack
         ↓
-Guardrails L4 → Keyword Router (0 API call)
+Guardrails L4 → Keyword Router (0 API calls)
         ↓
-LangGraph ReAct subgraph + MemorySaver (conversation memory per thread)
+LangGraph ReAct subgraph + AsyncPostgresSaver (conversation memory per thread)
   AnalysisAgent / RemediationAgent / AuditAgent
         ↓
 LLM Factory (DeepSeek / Gemini / OpenAI / Anthropic)
@@ -78,15 +78,15 @@ LLM Factory (DeepSeek / Gemini / OpenAI / Anthropic)
 create_fix_pr → GitHub Pull Request
 ```
 
-Xem [architecture.md](./architecture.md) để biết chi tiết từng component.
+See [architecture.md](./architecture.md) for details on each component.
 
 ---
 
-## Thêm LLM Provider mới
+## Adding a New LLM Provider
 
-1. Tạo `src/llm/providers/<name>.py` với `def get_model(temperature) -> BaseChatModel`
-2. Đăng ký 1 dòng trong `src/llm/factory.py`
-3. Thêm config vào `src/core/config.py` và `.env`
-4. `LLM_PROVIDER=<name>` + `docker compose restart app`
+1. Create `src/llm/providers/<name>.py` with `def get_model(temperature) -> BaseChatModel`
+2. Register it with one line in `src/llm/factory.py`
+3. Add config to `src/core/config.py` and `.env`
+4. Set `LLM_PROVIDER=<name>` + `docker compose restart app`
 
-Xem [getting-started.md](./getting-started.md#thêm-llm-provider-mới) để xem code ví dụ.
+See [getting-started.md](./getting-started.md#adding-a-new-llm-provider) for example code.

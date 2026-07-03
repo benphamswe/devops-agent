@@ -1,13 +1,29 @@
 """
 Slack event handlers.
-- app_mention / DM → agent agentic loop
+- app_mention / DM → agent agentic loop (with HITL interrupt support)
 - New finding notification → push to channel
+
+HITL flow
+---------
+When the user triggers a destructive tool (create_fix_pr, approve_finding,
+revoke_finding), the LangGraph graph suspends via interrupt() and raises
+GraphInterrupt. The handlers below:
+  1. Catch GraphInterrupt and forward the "message" field to Slack.
+  2. On the next message in the same thread, check is_confirmation(). If true,
+     resume the graph with Command(resume=True) so the tool completes its write.
+  3. If the user does not confirm, the graph state remains checkpointed and the
+     tool is never executed — no write occurs.
 """
 import logging
 
+from langchain_core.runnables import RunnableConfig
+from langgraph.errors import GraphInterrupt
+from langgraph.types import Command
 from slack_bolt.async_app import AsyncApp
 
 from ..agent.agent import agent
+from ..agent import graph as _graph_module
+from ..agent.hitl import is_confirmation
 from ..core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -29,13 +45,26 @@ def register_events(app: AsyncApp):
 
         # thread_id = channel:ts so each thread has separate conversation memory
         thread_id = f"{event['channel']}:{event['ts']}"
+        logger.info("mention user=%s thread=%s text=%.120r", user_id, thread_id, clean)
         try:
             reply = await agent.run(clean, user_id=user_id, thread_id=thread_id)
+            logger.info("mention done user=%s thread=%s reply_len=%d", user_id, thread_id, len(reply))
+        except GraphInterrupt as exc:
+            await client.reactions_remove(channel=event["channel"], timestamp=event["ts"], name="thinking_face")
+            interrupt_val = exc.args[0][0].value if exc.args and exc.args[0] else {}
+            msg = interrupt_val.get("message", "Xác nhận tiếp tục?")
+            msg += "\nNhập: ok  |  xác nhận  |  có  — để tiếp tục. Hoặc bắt đầu câu hỏi mới để hủy."
+            await say(msg, thread_ts=event["ts"])
+            return
         except Exception:
             logger.exception("Agent error")
             reply = "❌ Agent gặp lỗi. Vui lòng thử lại."
         finally:
-            await client.reactions_remove(channel=event["channel"], timestamp=event["ts"], name="thinking_face")
+            # reactions_remove is idempotent — safe to call even if we already removed it above
+            try:
+                await client.reactions_remove(channel=event["channel"], timestamp=event["ts"], name="thinking_face")
+            except Exception:
+                pass
 
         await say(reply, thread_ts=event["ts"])
 
@@ -66,13 +95,75 @@ def register_events(app: AsyncApp):
         # Threads share memory: use thread root ts as thread_id; DMs use channel (= user)
         root_ts = thread_ts or event["ts"]
         thread_id = f"{event['channel']}:{root_ts}"
+
         try:
-            reply = await agent.run(text, user_id=user_id, thread_id=thread_id)
+            # If the user is confirming a pending HITL interrupt, resume the graph
+            # directly rather than sending a new HumanMessage into it.
+            # Always check graph state first. If the graph is suspended (interrupt),
+            # handle it before treating the message as a new agent invocation.
+            # This avoids re-running the graph when it is already waiting for confirmation.
+            graph_interrupted = False
+            pending_interrupt_msg = ""
+            if _graph_module.graph is not None:
+                try:
+                    config_check = RunnableConfig(
+                        configurable={"thread_id": thread_id, "user_id": user_id}
+                    )
+                    snapshot = await _graph_module.graph.aget_state(config_check)
+                    graph_interrupted = bool(snapshot.tasks)
+                    if graph_interrupted and snapshot.tasks:
+                        interrupts = snapshot.tasks[0].interrupts
+                        if interrupts:
+                            val = interrupts[0].value
+                            pending_interrupt_msg = val.get("message", "") if isinstance(val, dict) else ""
+                    logger.info(
+                        "message state_check user=%s thread=%s interrupted=%s",
+                        user_id, thread_id, graph_interrupted,
+                    )
+                except Exception:
+                    logger.warning("aget_state failed; treating as new message", exc_info=True)
+
+            if graph_interrupted:
+                config = RunnableConfig(
+                    configurable={"thread_id": thread_id, "user_id": user_id}
+                )
+                if is_confirmation(text):
+                    logger.info("message hitl_resume user=%s thread=%s", user_id, thread_id)
+                    try:
+                        result = await _graph_module.graph.ainvoke(Command(resume=True), config=config)
+                        ai_messages = [
+                            m for m in result.get("messages", [])
+                            if hasattr(m, "type") and m.type == "ai" and getattr(m, "content", "")
+                        ]
+                        reply = ai_messages[-1].content if ai_messages else "_(Agent không trả về kết quả)_"
+                    except GraphInterrupt as exc:
+                        interrupt_val = exc.args[0][0].value if exc.args and exc.args[0] else {}
+                        reply = interrupt_val.get("message", "Xác nhận tiếp tục?")
+                    except Exception:
+                        logger.exception("Graph resume error")
+                        reply = "❌ Agent gặp lỗi khi tiếp tục. Vui lòng thử lại."
+                else:
+                    # Graph is waiting for confirmation but user sent something else.
+                    # Re-show the pending confirmation prompt.
+                    logger.info("message not_confirmation user=%s thread=%s", user_id, thread_id)
+                    reply = (pending_interrupt_msg or "Xác nhận tiếp tục?") + \
+                            "\n_(Trả lời *ok* hoặc *xác nhận* để tiếp tục, hoặc bắt đầu câu hỏi mới.)_"
+            else:
+                logger.info("message user=%s thread=%s text=%.120r", user_id, thread_id, text)
+                try:
+                    reply = await agent.run(text, user_id=user_id, thread_id=thread_id)
+                except GraphInterrupt as exc:
+                    interrupt_val = exc.args[0][0].value if exc.args and exc.args[0] else {}
+                    reply = interrupt_val.get("message", "Xác nhận tiếp tục?") + \
+                            "\nNhập: ok  |  xác nhận  |  có  — để tiếp tục. Hoặc bắt đầu câu hỏi mới để hủy."
         except Exception:
             logger.exception("Agent message error")
             reply = "❌ Agent gặp lỗi. Vui lòng thử lại."
         finally:
-            await client.reactions_remove(channel=event["channel"], timestamp=event["ts"], name="thinking_face")
+            try:
+                await client.reactions_remove(channel=event["channel"], timestamp=event["ts"], name="thinking_face")
+            except Exception:
+                pass
 
         # Reply trong cùng thread
         await say(reply, thread_ts=root_ts)

@@ -7,7 +7,7 @@ asyncpg==0.31.0
 greenlet==3.5.1
 alembic==1.18.4
 # LangGraph multi-agent framework (1.x)
-langgraph==1.2.5
+langgraph==1.2.7
 langchain-core==1.4.7
 # LLM providers — thêm provider mới: pip install langchain-<name>
 langchain-openai==1.3.2       # covers: deepseek, openai, gemini (OpenAI-compat)
@@ -26,6 +26,9 @@ detect-secrets==1.5.0
 pyyaml==6.0.3
 # RAG: pgvector vector store + embeddings (embeddings reuse langchain-openai client)
 pgvector==0.3.6
+# LangGraph Postgres checkpointer (async, psycopg3)
+langgraph-checkpoint-postgres==3.1.0
+psycopg[binary,pool]==3.3.4
 # Tests
 pytest==8.3.4
 pytest-asyncio==0.24.0

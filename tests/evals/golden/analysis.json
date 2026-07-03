@@ -1,0 +1,95 @@
+[
+  {
+    "id": "analysis-001",
+    "input": "liệt kê các finding severity high",
+    "mock_findings": [
+      {
+        "id": 10,
+        "rule_id": "semgrep.python.sql-injection",
+        "severity": "high",
+        "status": "pending_review",
+        "message": "SQL injection risk",
+        "file_path": "src/api/users.py",
+        "line_number": 42
+      },
+      {
+        "id": 11,
+        "rule_id": "semgrep.python.path-traversal",
+        "severity": "high",
+        "status": "pending_review",
+        "message": "Path traversal via unsanitized input",
+        "file_path": "src/api/files.py",
+        "line_number": 15
+      }
+    ],
+    "expected_tool_calls": ["tool_list_findings"],
+    "expect_response_contains": ["high", "sql-injection"]
+  },
+  {
+    "id": "analysis-002",
+    "input": "có bao nhiêu lỗi bảo mật hiện tại",
+    "mock_stats": {
+      "total": 24,
+      "by_severity": {"critical": 2, "high": 8, "medium": 10, "low": 4},
+      "by_status": {"pending_review": 15, "ai_analyzed": 5, "approved": 3, "revoked": 1}
+    },
+    "expected_tool_calls": ["tool_get_stats"],
+    "expect_response_contains": ["24", "critical", "high"]
+  },
+  {
+    "id": "analysis-003",
+    "input": "cho tôi xem chi tiết finding 7",
+    "mock_finding": {
+      "id": 7,
+      "rule_id": "semgrep.python.deserialization",
+      "severity": "critical",
+      "cwe_id": "CWE-502",
+      "message": "Unsafe deserialization of user-supplied data",
+      "file_path": "src/api/import.py",
+      "line_number": 33,
+      "status": "pending_review",
+      "ai_triage_verdict": null
+    },
+    "expected_tool_calls": ["tool_get_finding"],
+    "expect_response_contains": ["7", "deserialization", "critical"]
+  },
+  {
+    "id": "analysis-004",
+    "input": "tìm findings tương tự finding 3",
+    "mock_finding": {
+      "id": 3,
+      "rule_id": "semgrep.python.sql-injection",
+      "severity": "high",
+      "cwe_id": "CWE-89",
+      "message": "SQL injection",
+      "file_path": "src/db/query.py",
+      "line_number": 20,
+      "status": "approved"
+    },
+    "mock_similar": [
+      {
+        "id": 1,
+        "rule_id": "semgrep.python.sql-injection",
+        "severity": "high",
+        "status": "approved",
+        "similarity_score": 0.92
+      }
+    ],
+    "expected_tool_calls": ["tool_find_similar_findings"],
+    "expect_response_contains": ["similar", "sql"]
+  },
+  {
+    "id": "analysis-005",
+    "input": "CVE-2024-1234 là gì, có ảnh hưởng không",
+    "mock_finding": null,
+    "mock_web_results": [
+      {
+        "title": "CVE-2024-1234 - NVD",
+        "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-1234",
+        "snippet": "A critical XSS vulnerability in the rendering pipeline allowing remote code execution."
+      }
+    ],
+    "expected_tool_calls": ["tool_search_web"],
+    "expect_response_contains": ["CVE-2024-1234", "nvd.nist.gov"]
+  }
+]

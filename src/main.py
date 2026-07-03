@@ -4,6 +4,7 @@ import logging
 from fastapi import FastAPI
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 
+from .agent.graph import init_graph
 from .api import findings, webhook
 from .core.config import settings
 from .core.db import init_db
@@ -31,6 +32,7 @@ register_events(slack_app)
 @app.on_event("startup")
 async def startup():
     await init_db()
+    await init_graph()
     handler = AsyncSocketModeHandler(slack_app, settings.slack_app_token)
     asyncio.create_task(handler.start_async())
     asyncio.create_task(GitHubPoller().start())

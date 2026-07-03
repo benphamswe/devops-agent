@@ -8,10 +8,10 @@ from typing import AsyncIterator
 
 from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
-from langgraph.errors import GraphRecursionError
+from langgraph.errors import GraphInterrupt, GraphRecursionError
 
 from ..core.guardrails import injection_guard
-from .graph import graph
+from . import graph as _graph_module
 
 logger = logging.getLogger(__name__)
 
@@ -30,10 +30,11 @@ class DevSecAgent:
 
         # thread_id scopes conversation memory — same thread = shared context
         effective_thread = thread_id or f"dm:{user_id}"
+        logger.info("run user=%s thread=%s text=%.120r", user_id, effective_thread, user_message)
 
         for attempt in range(_MAX_RETRIES):
             try:
-                result = await graph.ainvoke(
+                result = await _graph_module.graph.ainvoke(
                     {
                         "messages": [HumanMessage(content=user_message)],
                         "user_id": user_id,
@@ -48,6 +49,10 @@ class DevSecAgent:
                 ]
                 return ai_messages[-1].content if ai_messages else "_(Agent không trả về kết quả)_"
 
+            except GraphInterrupt:
+                # Re-raise so the Slack handler can catch it, forward the
+                # confirmation prompt to the user, and resume the graph.
+                raise
             except GraphRecursionError:
                 logger.warning("Graph hit recursion limit (attempt %d)", attempt + 1)
                 return (
@@ -105,7 +110,7 @@ class DevSecAgent:
                 # astream_events surfaces chat-model tokens from any depth — the
                 # specialists are nested create_react_agent subgraphs, so plain
                 # stream_mode="messages" on the parent graph misses their tokens.
-                async for event in graph.astream_events(
+                async for event in _graph_module.graph.astream_events(
                     inputs, config=config, version="v2"
                 ):
                     if event.get("event") != "on_chat_model_stream":

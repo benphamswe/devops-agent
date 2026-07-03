@@ -7,3 +7,6 @@ class AgentState(TypedDict):
     messages: Annotated[list, add_messages]
     user_id: str
     next: str  # routing decision set by router node: analysis | remediation | audit | triage
+    agent_queue: list[str]
+    loaded_memories: list[str]
+    reflection_retry_count: int

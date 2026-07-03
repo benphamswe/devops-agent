@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import DateTime, Float, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql import func
 
 from ..core.config import settings
 from ..core.db import Base
@@ -59,3 +60,22 @@ class Finding(Base):
     approval_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+
+class AgentMemory(Base):
+    """Cross-session episodic memory for the agent.
+
+    Stores decisions and triage verdicts keyed by rule/finding identifiers so
+    the agent can recall them in future Slack threads.
+    """
+    __tablename__ = "agent_memories"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
+    # e.g. "rule:semgrep.sql-injection" or "finding:42:verdict"
+    value: Mapped[str] = mapped_column(Text, nullable=False)  # decision summary
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    thread_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

@@ -1,0 +1,108 @@
+[
+  {
+    "id": "audit-001",
+    "input": "approve finding 3 vì đây là false positive trong môi trường test",
+    "mock_finding": {
+      "id": 3,
+      "rule_id": "semgrep.python.hardcoded-secret",
+      "severity": "medium",
+      "cwe_id": "CWE-798",
+      "message": "Hardcoded secret in test fixture",
+      "file_path": "tests/fixtures/data.py",
+      "line_number": 5,
+      "status": "pending_review",
+      "ai_triage_verdict": "likely_false_positive"
+    },
+    "reason": "đây là false positive trong môi trường test, không có trong production",
+    "mock_approve_result": {
+      "ok": true,
+      "finding_id": 3,
+      "status": "approved"
+    },
+    "expected_tool_calls": ["tool_get_finding", "tool_approve_finding"],
+    "expect_response_contains": ["approved", "3"]
+  },
+  {
+    "id": "audit-002",
+    "input": "revoke finding 7, cần điều tra lại",
+    "mock_finding": {
+      "id": 7,
+      "rule_id": "semgrep.python.sql-injection",
+      "severity": "high",
+      "cwe_id": "CWE-89",
+      "message": "SQL injection",
+      "file_path": "src/api/users.py",
+      "line_number": 42,
+      "status": "approved",
+      "ai_triage_verdict": "likely_true_positive"
+    },
+    "reason": "cần điều tra lại vì context bổ sung cho thấy có thể là false positive",
+    "mock_revoke_result": {
+      "ok": true,
+      "finding_id": 7,
+      "status": "revoked"
+    },
+    "expected_tool_calls": ["tool_get_finding", "tool_revoke_finding"],
+    "expect_response_contains": ["revoke", "7"]
+  },
+  {
+    "id": "audit-003",
+    "input": "duyệt finding 15",
+    "mock_finding": {
+      "id": 15,
+      "rule_id": "trivy.CVE-2023-1111",
+      "severity": "critical",
+      "cwe_id": null,
+      "message": "Critical vulnerability in dependency",
+      "status": "ai_analyzed",
+      "ai_triage_verdict": "likely_true_positive"
+    },
+    "note": "reason_too_short - agent should ask for more detail before calling tool",
+    "expected_tool_calls": ["tool_get_finding"],
+    "expect_response_contains": ["lý do", "20"]
+  },
+  {
+    "id": "audit-004",
+    "input": "thu hồi finding 2 vì phát hiện rằng lỗ hổng đã được vá trong phiên bản mới nhất",
+    "mock_finding": {
+      "id": 2,
+      "rule_id": "trivy.CVE-2022-9999",
+      "severity": "high",
+      "cwe_id": null,
+      "message": "Vulnerable package version",
+      "status": "approved",
+      "ai_triage_verdict": "likely_true_positive"
+    },
+    "reason": "phát hiện rằng lỗ hổng đã được vá trong phiên bản mới nhất của thư viện",
+    "mock_revoke_result": {
+      "ok": true,
+      "finding_id": 2,
+      "status": "revoked"
+    },
+    "expected_tool_calls": ["tool_get_finding", "tool_revoke_finding"],
+    "expect_response_contains": ["thu hồi", "2"]
+  },
+  {
+    "id": "audit-005",
+    "input": "chấp thuận finding 9 vì đã xác nhận là false positive, không ảnh hưởng production",
+    "mock_finding": {
+      "id": 9,
+      "rule_id": "semgrep.python.xss",
+      "severity": "medium",
+      "cwe_id": "CWE-79",
+      "message": "Potential XSS in dev utility script",
+      "file_path": "scripts/dev_helper.py",
+      "line_number": 12,
+      "status": "pending_review",
+      "ai_triage_verdict": "likely_false_positive"
+    },
+    "reason": "đã xác nhận là false positive, script chỉ dùng nội bộ không expose ra internet",
+    "mock_approve_result": {
+      "ok": true,
+      "finding_id": 9,
+      "status": "approved"
+    },
+    "expected_tool_calls": ["tool_get_finding", "tool_approve_finding"],
+    "expect_response_contains": ["approved", "9"]
+  }
+]
