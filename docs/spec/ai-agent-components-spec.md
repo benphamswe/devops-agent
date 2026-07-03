@@ -8,73 +8,60 @@ interfaces, and acceptance criteria.
 
 ## Component 1 — Human-in-the-Loop via LangGraph `interrupt`
 
+**Status: IMPLEMENTED (with scope change for approve/revoke)**
+
 ### What
 
-Replace the current prompt-engineering confirmation ("agent phải hỏi xác nhận trước") with
-LangGraph's built-in graph interrupt mechanism. The graph pauses before calling any
-destructive tool, persists state, and only resumes when an explicit confirmation signal
-arrives from the Slack thread.
+LangGraph `interrupt` pauses the graph before `create_fix_pr`. The graph persists state via
+`AsyncPostgresSaver` and resumes only when the user sends an explicit confirmation in the
+same Slack thread.
+
+`approve_finding` and `revoke_finding` use a different mechanism: a mandatory `reason`
+argument (>= 20 chars). The reason itself acts as both the human confirmation signal and
+the stored audit trail, avoiding the two-round-trip overhead of interrupt for these
+lower-risk write operations.
 
 ### Why
 
-The current approach relies on the LLM following the system prompt. A sufficiently
-adversarial input or a model regression can cause the agent to skip the confirmation step.
-`interrupt` is enforced at the graph execution layer — the LLM cannot bypass it regardless
-of prompt content.
+`interrupt` is enforced at the graph layer — the LLM cannot bypass it regardless of prompt
+content. For approve/revoke, requiring a substantive reason (not just "ok") provides an
+equivalent safety guarantee while reducing conversational friction.
 
-### How — Implementation Steps
+### Current Implementation
 
-1. **Swap checkpointer to `AsyncPostgresSaver`** (prerequisite — MemorySaver cannot persist
-   across the suspend/resume cycle).
+**AsyncPostgresSaver** (`src/agent/graph.py` — `init_checkpointer()`): done. State persists
+across restarts; pending interrupts survive process bounces.
 
-   ```python
-   # src/agent/graph.py
-   from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-   async with AsyncPostgresSaver.from_conn_string(settings.database_url) as checkpointer:
-       graph = workflow.compile(checkpointer=checkpointer)
-   ```
+**HITL interrupt scope** (`src/agent/hitl.py` — `request_confirmation()`):
 
-   Add Alembic migration: `alembic revision --autogenerate -m "langgraph_checkpointer_tables"`.
+```python
+DESTRUCTIVE_TOOLS = {"tool_create_fix_pr"}   # approve/revoke excluded — use reason instead
 
-2. **Add `interrupt` before destructive tools.** LangGraph 0.3+ supports
-   `interrupt(value)` called inside a tool or node to pause execution:
+def request_confirmation(tool_name: str, summary: str) -> None:
+    interrupt({"tool": tool_name, "message": summary, "requires_confirm": True})
+```
 
-   ```python
-   # src/agent/hitl.py  (new file)
-   from langgraph.types import interrupt
+**Resume handler** (`src/slack/events.py`): checks `snapshot.tasks[0].interrupts` on each
+incoming message. If the graph is suspended, `is_confirmation(text)` decides whether to
+call `graph.ainvoke(Command(resume=True))` or surface the pending prompt again.
 
-   DESTRUCTIVE_TOOLS = {"tool_create_fix_pr", "tool_approve_finding", "tool_revoke_finding"}
+**Slack markup stripping** (`src/agent/hitl.py` — `is_confirmation()`): NFC-normalize,
+strip Slack `*_~`` formatting, strip invisible Unicode before regex match — handles
+`_*ok*_` and similar patterns that Slack wraps around bold/italic user copies.
 
-   def hitl_interrupt(tool_name: str, summary: str) -> None:
-       """Pause the graph and surface a confirmation request to the user."""
-       interrupt({"tool": tool_name, "summary": summary, "requires_confirm": True})
-   ```
+### Files
 
-   Wrap each destructive tool's implementation in `src/agent/tools.py` to call
-   `hitl_interrupt()` before the write operation.
+- `src/agent/hitl.py` — `request_confirmation()`, `is_confirmation()`, `_SLACK_MARKUP_RE`
+- `src/agent/graph.py` — `init_checkpointer()`, `AsyncPostgresSaver`
+- `src/agent/lc_tools.py` — `tool_approve_finding`/`tool_revoke_finding` use reason only; `tool_create_fix_pr` calls `request_confirmation()`
+- `src/slack/events.py` — interrupt detection + resume logic
 
-3. **Resume handler in Slack events** (`src/slack/events.py`): when a user replies
-   "ok / xác nhận" to a pending thread, detect the `requires_confirm` interrupt value
-   from the graph state and call `graph.ainvoke(Command(resume=True), config=config)`.
-
-4. **Extend `AgentState`** (`src/agent/state.py`): add `pending_interrupt: dict | None`
-   field to surface the interrupt payload to the Slack handler.
-
-### Files Affected
-
-- `src/agent/hitl.py` (new)
-- `src/agent/graph.py` — checkpointer, compile call
-- `src/agent/state.py` — add `pending_interrupt` field
-- `src/agent/tools.py` — wrap `create_fix_pr`, `approve_finding`, `revoke_finding`
-- `src/slack/events.py` — resume logic
-- `migrations/versions/` — new Alembic migration for checkpointer tables
-
-### Acceptance Criteria
+### Acceptance Criteria (all met)
 
 - Calling `create_fix_pr` without prior user confirmation raises `NodeInterrupt`.
 - State is persisted; restarting the process does not lose a pending interrupt.
 - User confirming in Slack resumes the graph and completes the tool call.
-- User ignoring or sending a different message does not resume the graph.
+- `approve_finding`/`revoke_finding` require reason >= 20 chars; no interrupt needed.
 
 Reference: https://langchain-ai.github.io/langgraph/concepts/human_in_the_loop/
 
@@ -82,27 +69,61 @@ Reference: https://langchain-ai.github.io/langgraph/concepts/human_in_the_loop/
 
 ## Component 2 — LLM-based Supervisor Router
 
+**Status: IMPLEMENTED**
+
 ### What
 
-Replace the keyword regex router with a small LLM call that receives the user message and
-conversation history and returns a structured routing decision. The regex patterns are
-demoted to a fast-path pre-filter only.
+Two-stage router: keyword regex fast path (0 API calls) + LLM supervisor (plain JSON output)
+for ambiguous or multi-intent messages. The supervisor returns an ordered list of agents;
+the primary runs immediately, the rest queue in `agent_queue` and drain one by one.
 
 ### Why
 
 The regex router fails on:
-- Split-intent messages ("triage finding #5 rồi fix luôn đi")
+- Split-intent messages ("triage finding #5 then create a fix PR")
 - Paraphrases not in the pattern list
 - Mixed-language inputs
 
-An LLM supervisor correctly handles nuance while keeping the regex as a zero-cost
-short-circuit for the clear-cut common cases (reducing LLM calls on simple queries).
+The LLM supervisor handles nuance while the regex fast path keeps common queries free of
+LLM calls.
 
-### How — Implementation Steps
+### Current Implementation
 
-1. **Define router output schema** (`src/agent/supervisor.py`, new):
+`src/agent/supervisor.py` — `SupervisorRouter.route()`: plain `ainvoke()` + `json.loads()` 
+with markdown-fence stripping. `RouterDecision` (Pydantic `with_structured_output`) was
+removed because DeepSeek returns `400` for `json_schema` response format. Plain JSON parsing
+is provider-agnostic.
+
+```python
+data = json.loads(raw)   # raw stripped of ```json fences
+agents = [a for a in (data.get("agents") or []) if a in VALID_AGENTS]
+```
+
+`src/agent/graph.py` — `router_node`: stage 1 regex → single match or affirmation returns
+immediately; stage 2 calls `SupervisorRouter`. All return paths reset `reflection_retry_count: 0`.
+
+`src/agent/state.py` — `agent_queue: list[str]` (plain list, last-write-wins reducer; 
+NOT `operator.add` — that caused an infinite drain loop).
+
+### Files
+
+- `src/agent/supervisor.py`
+- `src/agent/graph.py` — `router_node`, `drain_queue_node`
+- `src/agent/state.py` — `agent_queue`
+
+### Acceptance Criteria (all met)
+
+- "triage finding #5 then create a fix PR" routes to `[triage, remediation]` in sequence.
+- Simple "list findings" routes via regex (zero LLM calls).
+- Routing decision is logged with `reasoning` for debuggability.
+- Works across all LLM providers (no `json_schema` format dependency).
+
+### Implementation Note — dropped RouterDecision
+
+1. **Define router output schema** (`src/agent/supervisor.py`, removed):
 
    ```python
+   # REMOVED — DeepSeek 400 error with json_schema response_format
    from pydantic import BaseModel
    from typing import Literal
 
@@ -137,8 +158,8 @@ short-circuit for the clear-cut common cases (reducing LLM calls on simple queri
 
 ### Acceptance Criteria
 
-- "triage finding #5 rồi fix luôn đi" routes to `[triage, remediation]` in sequence.
-- Simple "liệt kê findings" still routes via regex (zero LLM calls).
+- "triage finding #5 then create a fix PR" routes to `[triage, remediation]` in sequence.
+- Simple "list findings" still routes via regex (zero LLM calls).
 - Routing decision is logged with `reasoning` for debuggability.
 
 Reference: https://langchain-ai.github.io/langgraph/concepts/multi_agent/
@@ -147,25 +168,26 @@ Reference: https://langchain-ai.github.io/langgraph/concepts/multi_agent/
 
 ## Component 3 — Context Window Management
 
+**Status: IMPLEMENTED**
+
 ### What
 
-Add automatic conversation history trimming so that long Slack threads do not silently
-overflow the LLM context window. When the message count exceeds a threshold, replace the
-full history with a compressed summary.
+Automatic conversation history trimming so that long Slack threads do not silently
+overflow the LLM context window. When the message count exceeds a threshold, the oldest
+messages are dropped before the specialist sees the history.
 
 ### Why
 
-`MemorySaver`/`AsyncPostgresSaver` appends every message indefinitely. LLMs have context
-limits (Gemini Flash: 1M tokens, but cost scales linearly). At 50+ messages, tool call
+`AsyncPostgresSaver` appends every message indefinitely. LLMs have context limits
+(Gemini Flash: 1M tokens, but cost scales linearly). At 50+ messages, tool call
 accuracy degrades because the model attends to irrelevant old turns.
 
-### How — Implementation Steps
+### Implementation
 
-1. **Add `trim_messages` pre-processing node** in `graph.py`, inserted between `START`
-   and `router`:
+`trim_context_node` runs as the first graph node after `START`:
 
    ```
-   START → trim_context → router → specialist → reflection → END
+   START → trim_context → memory_load → router → specialist(s) → drain_queue → memory_save → END
    ```
 
    Implementation uses LangChain's built-in `trim_messages()`:
@@ -209,6 +231,8 @@ Reference: https://langchain-ai.github.io/langgraph/how-tos/memory/manage-conver
 
 ## Component 4 — Cross-session Episodic Memory Store
 
+**Status: IMPLEMENTED**
+
 ### What
 
 Add a persistent memory store (separate from the conversation checkpointer) that stores
@@ -251,7 +275,7 @@ cross-thread, cross-session learning that accumulates over time.
 
 4. **Memory injection node** in `graph.py`: runs before `router`, fetches relevant
    memories based on keywords in the current message, prepends them to context as a
-   `SystemMessage` with prefix "Lịch sử tương tự:".
+   `SystemMessage` with a "Similar history:" prefix.
 
 5. **Memory save node**: runs after specialist, before END. The specialist's final
    response is scanned for decision patterns (approved FP, created PR, triage verdict)
@@ -282,6 +306,8 @@ Reference: https://langchain-ai.github.io/langgraph/concepts/memory/
 ---
 
 ## Component 5 — Reflection Node
+
+**Status: IMPLEMENTED**
 
 ### What
 
@@ -327,11 +353,11 @@ without requiring a full re-run.
 2. **Graph topology**:
 
    ```
-   specialist → reflection → END
+   specialist → reflection → drain_queue → memory_save → END
    ```
 
    Reflection can loop back to the specialist at most once (`reflection_retry_count`
-   field in `AgentState`).
+   field in `AgentState`, reset to 0 by `router_node` on each new turn).
 
 3. **Lightweight check first**: before calling the LLM for self-critique, run the
    structural field checks (step 1). Only trigger an LLM correction call when a

@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 import re
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import create_react_agent
 
@@ -270,7 +271,7 @@ async def router_node(state: AgentState) -> dict:
         # Unambiguous — use fast regex path
         intent = _classify_intent(last_msg, history)
         logger.info("Router (regex): intent=%r", intent)
-        return {"next": intent, "agent_queue": []}
+        return {"next": intent, "agent_queue": [], "reflection_retry_count": 0}
 
     if matches == 0:
         # No keyword in current message — look at recent history for context.
@@ -278,8 +279,8 @@ async def router_node(state: AgentState) -> dict:
         context = _intent_from_recent_history(history)
         if context:
             logger.info("Router (history fallback): intent=%r", context)
-            return {"next": context, "agent_queue": []}
-        return {"next": "analysis", "agent_queue": []}
+            return {"next": context, "agent_queue": [], "reflection_retry_count": 0}
+        return {"next": "analysis", "agent_queue": [], "reflection_retry_count": 0}
 
     # Multi-keyword — delegate to LLM supervisor
     from .supervisor import SupervisorRouter
@@ -288,7 +289,7 @@ async def router_node(state: AgentState) -> dict:
     primary = agents[0]
     queue = agents[1:] if len(agents) > 1 else []
     logger.info("Router (LLM): primary=%r queue=%r", primary, queue)
-    return {"next": primary, "agent_queue": queue}
+    return {"next": primary, "agent_queue": queue, "reflection_retry_count": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +337,7 @@ async def memory_load_node(state: AgentState) -> dict:
     return {"loaded_memories": []}
 
 
-async def memory_save_node(state: AgentState) -> dict:
+async def memory_save_node(state: AgentState, config: RunnableConfig) -> dict:
     """Extract decision facts from the last AI response and persist them.
 
     Saves triage verdicts (true_positive / false_positive / uncertain) and
@@ -354,7 +355,7 @@ async def memory_save_node(state: AgentState) -> dict:
         last_reply = ai_msgs[-1].content or ""
         repo = SqlAlchemyMemoryRepository()
         user_id = state.get("user_id", "system")
-        thread_id = "unknown"  # injected from RunnableConfig in real calls
+        thread_id = (config.get("configurable") or {}).get("thread_id", "unknown")
 
         # Persist triage verdicts
         verdict_match = re.search(

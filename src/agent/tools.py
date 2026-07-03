@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import httpx
 
 from google import genai
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..core.config import settings
 from ..core.db import AsyncSessionLocal
@@ -94,9 +94,7 @@ async def revoke_finding(finding_id: int, reason: str, revoked_by: str = "agent"
             logger.warning("revoke_finding id=%d already revoked", finding_id)
             return {"ok": False, "error": "already_revoked"}
         f.status = "revoked"
-        f.approved_by = revoked_by
-        f.approved_at = datetime.now(timezone.utc)
-        f.approval_reason = reason
+        f.approval_reason = f"[revoked by {revoked_by}] {reason}"
         await db.commit()
         logger.info("revoke_finding id=%d committed", finding_id)
         return {"ok": True, "finding_id": finding_id, "status": "revoked"}
@@ -649,12 +647,18 @@ Chỉ fix đúng lỗ hổng, không thay đổi logic khác."""
 async def get_stats() -> dict:
     """Return aggregate counts by severity and status."""
     async with AsyncSessionLocal() as db:
-        all_findings = (await db.execute(select(Finding))).scalars().all()
-        stats: dict = {"total": len(all_findings), "by_severity": {}, "by_status": {}}
-        for f in all_findings:
-            stats["by_severity"][f.severity] = stats["by_severity"].get(f.severity, 0) + 1
-            stats["by_status"][f.status] = stats["by_status"].get(f.status, 0) + 1
-        return stats
+        total = (await db.execute(select(func.count()).select_from(Finding))).scalar_one()
+        severity_rows = (await db.execute(
+            select(Finding.severity, func.count()).group_by(Finding.severity)
+        )).all()
+        status_rows = (await db.execute(
+            select(Finding.status, func.count()).group_by(Finding.status)
+        )).all()
+        return {
+            "total": total,
+            "by_severity": {row[0]: row[1] for row in severity_rows},
+            "by_status": {row[0]: row[1] for row in status_rows},
+        }
 
 
 # --- Gemini function declarations (passed to model) ---

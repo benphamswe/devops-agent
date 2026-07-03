@@ -63,21 +63,28 @@ Reference: <https://docs.detect-secrets.io/> | <https://owasp.org/www-project-ll
 
 ### 1.3 Memory and State
 
-**Status: present — LangGraph MemorySaver**
+**Status: present — LangGraph AsyncPostgresSaver**
 
-| Item                 | Detail                                                                                         |
-| -------------------- | ---------------------------------------------------------------------------------------------- |
-| State schema         | `src/agent/state.py` — `AgentState` TypedDict: `messages`, `user_id`, `next`                   |
-| Checkpointer         | `langgraph.checkpoint.memory.MemorySaver` instantiated in `src/agent/graph.py`                 |
-| Thread key           | `{"configurable": {"thread_id": "{channel}:{thread_ts}"}}` — one conversation per Slack thread |
-| Message accumulation | `add_messages` reducer automatically appends turns without overwriting                         |
+| Item                 | Detail                                                                                                           |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| State schema         | `src/agent/state.py` — `AgentState` TypedDict (see fields below)                                                 |
+| Checkpointer         | `langgraph.checkpoint.postgres.aio.AsyncPostgresSaver` — initialized in `src/agent/graph.py:init_checkpointer()` |
+| Thread key           | `{"configurable": {"thread_id": "{channel}:{thread_ts}"}}` — one conversation per Slack thread                   |
+| Message accumulation | `add_messages` reducer automatically appends turns without overwriting                                           |
+| HITL persistence     | Graph interrupt state survives restarts — `create_fix_pr` confirmation survives process bounces                  |
 
-The in-memory checkpointer means conversation state is lost on process restart.
+State survives restarts and is safe for horizontal scaling. HITL resume requires a persistent checkpointer; `AsyncPostgresSaver` fulfills this.
 
-**Production assessment.**
-`MemorySaver` is correct for a single-instance prototype.
-For production, replace with `langgraph.checkpoint.postgres.AsyncPostgresSaver`
-so state survives restarts and is safe under horizontal scaling.
+**AgentState fields:**
+
+| Field                    | Type                  | Purpose                                                         |
+| ------------------------ | --------------------- | --------------------------------------------------------------- |
+| `messages`               | `list` (add_messages) | Full conversation history per thread                            |
+| `user_id`                | `str`                 | Slack user ID, injected via `RunnableConfig.configurable`       |
+| `next`                   | `str`                 | Routing decision: `analysis`, `remediation`, `audit`, `triage`  |
+| `agent_queue`            | `list[str]`           | Multi-intent overflow queue; supervisor fills, drain_queue pops |
+| `loaded_memories`        | `list[str]`           | Cross-session episodic facts prepended to specialist context    |
+| `reflection_retry_count` | `int`                 | Reflection retry counter; reset to 0 by `router_node` each turn |
 
 Reference: <https://langchain-ai.github.io/langgraph/concepts/persistence/>
 
@@ -216,19 +223,19 @@ embedding column was added (migration 0004). A one-time backfill script is neede
 
 ## 2. Technology Production Readiness Summary
 
-| Component          | Technology                       | Readiness   | Missing for production                                            |
-| ------------------ | -------------------------------- | ----------- | ----------------------------------------------------------------- |
-| Database           | PostgreSQL 17 + pgvector         | High        | Connection pooling, backup runbook, covering indexes              |
-| ORM / async        | SQLAlchemy 2.0 + asyncpg         | High        | Pool size tuning                                                  |
-| Agent framework    | LangGraph 1.2+                   | Medium-High | Swap `MemorySaver` for `AsyncPostgresSaver`                       |
-| LLM provider       | Anthropic Claude / OpenAI GPT-4o | High        | Rate-limit retry, cost budget alerts                              |
-| Embedding          | Gemini embedding-001 (768d)      | High        | Backfill job for pre-migration findings                           |
-| Guardrails         | detect-secrets + regex           | Medium      | Make detect-secrets a hard dependency; add homoglyph check        |
-| Slack integration  | Slack Bolt async + Socket Mode   | High        | Health-check endpoint for Slack reconnect monitoring              |
-| GitHub integration | PyGithub / httpx                 | High        | Scope token to minimum permissions; add retry backoff             |
-| Secret management  | .env file                        | Low         | Replace with Vault, AWS Secrets Manager, or GCP Secret Manager    |
-| Observability      | Python logging                   | Low         | Add OpenTelemetry traces + Prometheus metrics                     |
-| Testing            | pytest + pytest-asyncio          | Medium      | Integration tests need a real DB; add contract tests for webhooks |
+| Component          | Technology                       | Readiness | Missing for production                                            |
+| ------------------ | -------------------------------- | --------- | ----------------------------------------------------------------- |
+| Database           | PostgreSQL 17 + pgvector         | High      | Connection pooling, backup runbook, covering indexes              |
+| ORM / async        | SQLAlchemy 2.0 + asyncpg         | High      | Pool size tuning                                                  |
+| Agent framework    | LangGraph 1.2+                   | High      | `AsyncPostgresSaver` in use; HITL active for create_fix_pr        |
+| LLM provider       | Anthropic Claude / OpenAI GPT-4o | High      | Rate-limit retry, cost budget alerts                              |
+| Embedding          | Gemini embedding-001 (768d)      | High      | Backfill job for pre-migration findings                           |
+| Guardrails         | detect-secrets + regex           | Medium    | Make detect-secrets a hard dependency; add homoglyph check        |
+| Slack integration  | Slack Bolt async + Socket Mode   | High      | Health-check endpoint for Slack reconnect monitoring              |
+| GitHub integration | PyGithub / httpx                 | High      | Scope token to minimum permissions; add retry backoff             |
+| Secret management  | .env file                        | Low       | Replace with Vault, AWS Secrets Manager, or GCP Secret Manager    |
+| Observability      | Python logging                   | Low       | Add OpenTelemetry traces + Prometheus metrics                     |
+| Testing            | pytest + pytest-asyncio          | Medium    | Integration tests need a real DB; add contract tests for webhooks |
 
 ---
 
@@ -367,8 +374,9 @@ the decision can be reviewed in a compliance audit.
 
 **Who:** AuditAgent only
 
-**What:** Sets `status = 'revoked'` on a previously approved finding, records `revoked_by`
-and `revoke_reason`, writes an audit trail. Returns `{ok, finding_id, status}`.
+**What:** Sets `status = 'revoked'` on a previously approved finding. Records the revoker
+identity and reason in `approval_reason` (prefixed `[revoked by <user>]`) without
+overwriting the original `approved_by`/`approved_at` fields. Returns `{ok, finding_id, status}`.
 
 **When:** Called when a developer or security engineer determines that a previously approved
 finding was approved in error and must be re-opened for review.
@@ -385,7 +393,9 @@ revocation creates an auditable correction record without deleting history.
 
 **How:** Same mechanism as `approve_finding`. The `user_id` comes from the Slack
 `RunnableConfig`, not from the LLM argument list, ensuring the identity cannot be
-manipulated through prompt injection.
+manipulated through prompt injection. The original `approved_by`/`approved_at` fields
+are preserved (they record when the finding was first approved); only `status` and
+`approval_reason` are updated on revocation.
 
 ---
 
@@ -672,8 +682,8 @@ ordered by priority:
 1. **Secret management** — move all credentials out of `.env` into Vault or a cloud secrets
    manager. Rotate tokens on a schedule. This is the highest-risk gap.
 
-2. **Persistent checkpointer** — replace `MemorySaver` with `AsyncPostgresSaver` so
-   conversation state survives restarts and is safe under multiple replicas.
+2. **Persistent checkpointer** — DONE. `AsyncPostgresSaver` is in use; state survives
+   restarts and HITL resume works across process bounces.
 
 3. **Observability** — add OpenTelemetry traces (LangChain and FastAPI both have OTEL
    instrumentation). Export to Grafana/Tempo or Datadog. Alert on LLM error rate

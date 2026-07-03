@@ -1,6 +1,6 @@
-# Integration với Essay Project
+# Integration with the Essay Project
 
-Hướng dẫn kết nối DevSec Agent với repo `essay` (NestJS + Next.js).
+Guide for connecting DevSec Agent to the `essay` repo (NestJS + Next.js).
 
 ---
 
@@ -19,7 +19,7 @@ essay repo (GitHub)
 
 ## Workflow security.yml
 
-File `.github/workflows/security.yml` trong repo essay đã được cập nhật thêm step:
+The file `.github/workflows/security.yml` in the essay repo has been updated with the following step:
 
 ```yaml
 - name: Notify DevSec Agent
@@ -48,23 +48,23 @@ File `.github/workflows/security.yml` trong repo essay đã được cập nhậ
       || echo "::warning::HTTP ${STATUS} (non-blocking)"
 ```
 
-Step này `if: always()` — chạy dù scan pass hay fail. Nếu `DEVSEC_AGENT_URL` rỗng thì skip tự động (non-blocking).
+This step uses `if: always()` — it runs whether the scan passes or fails. If `DEVSEC_AGENT_URL` is empty, the step is skipped automatically (non-blocking).
 
 ---
 
-## GitHub Secrets cần thiết
+## Required GitHub Secrets
 
-Vào **github.com/[owner]/essay → Settings → Secrets and variables → Actions**:
+Go to **github.com/[owner]/essay -> Settings -> Secrets and variables -> Actions**:
 
-| Secret | Giá trị | Bắt buộc |
+| Secret | Value | Required |
 |---|---|---|
-| `DEVSEC_AGENT_URL` | URL public của DevSec Agent | ✅ |
-| `DEVSEC_AGENT_TOKEN` | Giá trị `CI_WEBHOOK_TOKEN` trong `.env` | Khuyên dùng |
-| `SNYK_TOKEN` | Snyk API token (đã có sẵn) | ✅ |
+| `DEVSEC_AGENT_URL` | Public URL of the DevSec Agent | Yes |
+| `DEVSEC_AGENT_TOKEN` | Value of `CI_WEBHOOK_TOKEN` in `.env` | Recommended |
+| `SNYK_TOKEN` | Snyk API token (already present) | Yes |
 
 ---
 
-## Artifacts được parse
+## Artifacts Parsed
 
 | Artifact name pattern | Tool | Format |
 |---|---|---|
@@ -75,13 +75,13 @@ Vào **github.com/[owner]/essay → Settings → Secrets and variables → Actio
 | `dependency-check-*` | OWASP DepCheck | JSON/XML |
 | `snyk-*` | Snyk (JSON format) | JSON |
 
-> Snyk HTML report bị skip (không parseable). Nếu muốn parse Snyk, cần output JSON format.
+> Snyk HTML reports are skipped (not parseable). To parse Snyk output, the tool must be configured to produce JSON format.
 
 ---
 
-## Thêm Snyk JSON output (optional)
+## Adding Snyk JSON Output (optional)
 
-Trong `.github/actions/sca-scan/action.yml`, thêm step upload JSON:
+In `.github/actions/sca-scan/action.yml`, add a step to upload the JSON artifact:
 
 ```yaml
 - name: Upload Snyk JSON artifact
@@ -95,12 +95,12 @@ Trong `.github/actions/sca-scan/action.yml`, thêm step upload JSON:
 
 ---
 
-## Luồng dữ liệu đầy đủ
+## Full Data Flow
 
 ```
-1. Developer push code lên essay repo
+1. Developer pushes code to the essay repo
         ↓
-2. GitHub Actions trigger security.yml
+2. GitHub Actions triggers security.yml
    - Trivy scan → trivy-fs-results-{sha}.sarif (artifact)
    - Semgrep scan → semgrep-results-{sha}.sarif (artifact)
    - Snyk scan → snyk-report-{sha}.html (artifact)
@@ -108,43 +108,43 @@ Trong `.github/actions/sca-scan/action.yml`, thêm step upload JSON:
 3. Step "Notify DevSec Agent" POST /webhook/pipeline-complete
    {"run_id": 27149107149, "pipeline_status": "passed", ...}
         ↓
-4. DevSec Agent nhận webhook → asyncio background task
+4. DevSec Agent receives webhook → asyncio background task
         ↓
 5. GitHub API: GET /repos/owner/essay/actions/runs/{id}/artifacts
    → filter: trivy-*, semgrep-*, snyk-*, codeql-*, ...
         ↓
-6. Download + unzip từng artifact
+6. Download + unzip each artifact
    → parse SARIF/JSON → normalize → dedup
         ↓
 7. INSERT INTO findings (skip duplicates)
         ↓
 8. Slack notify: critical/high findings → #security-alerts
-   "🟠 New HIGH finding — #81
+   "New HIGH finding — #81
     Rule: CVE-2026-33151 (Trivy)
-    Run /explain 81 để xem AI analysis."
+    Run /explain 81 to view AI analysis."
         ↓
-9. Developer dùng Slack:
-   /explain 81  →  AI phân tích + hướng fix
-   @devsec-agent tạo PR fix finding 81  →  GitHub PR tự động
+9. Developer uses Slack:
+   /explain 81  →  AI analysis + fix guidance
+   @devsec-agent create PR fix finding 81  →  GitHub PR created automatically
 ```
 
 ---
 
-## Verify integration hoạt động
+## Verifying the Integration
 
 ```bash
-# 1. Lấy run ID gần nhất từ GitHub API
+# 1. Get the most recent run ID from the GitHub API
 curl -s -H "Authorization: Bearer $GITHUB_TOKEN" \
   "https://api.github.com/repos/lqtnghiaDev/essay/actions/runs?per_page=1" \
   | python3 -c "import sys,json; r=json.load(sys.stdin)['workflow_runs'][0]; print(r['id'], r['name'])"
 
-# 2. Trigger xử lý thủ công
+# 2. Trigger processing manually
 curl -X POST https://<tunnel-url>/webhook/pipeline-complete \
   -H "Content-Type: application/json" \
   -H "X-Webhook-Token: <CI_WEBHOOK_TOKEN>" \
   -d '{"run_id": <RUN_ID>, "repository": "lqtnghiaDev/essay", "pipeline_status": "passed"}'
 
-# 3. Xem findings đã vào DB
+# 3. Check that findings were written to the DB
 curl https://<tunnel-url>/findings/ | python3 -m json.tool | head -50
 
 # 4. Check logs

@@ -8,6 +8,5 @@ class AgentState(TypedDict):
     user_id: str
     next: str  # routing decision set by router node: analysis | remediation | audit | triage
     agent_queue: list[str]
-    pending_interrupt: dict | None
     loaded_memories: list[str]
     reflection_retry_count: int
