@@ -14,7 +14,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 logger = logging.getLogger(__name__)
 
-VALID_AGENTS = {"analysis", "remediation", "audit", "triage"}
+VALID_AGENTS = {"analysis", "remediation", "audit", "triage", "pentest"}
 
 
 SUPERVISOR_SYSTEM = """Bạn là supervisor của một hệ thống multi-agent bảo mật.
@@ -25,6 +25,7 @@ Agents:
 - triage: phân loại TP/FP, thẩm định, gom nhóm lỗi trùng
 - remediation: tạo PR fix, verify fix, vá lỗi
 - audit: approve/revoke/phê duyệt finding
+- pentest: chạy pentest lên URL mục tiêu, xem trạng thái scan, báo cáo lỗ hổng web
 
 Trả về JSON: {"agents": ["agent1", "agent2"], "reasoning": "lý do ngắn"}
 - Nếu message có nhiều intent → liệt kê đủ agents theo thứ tự thực hiện

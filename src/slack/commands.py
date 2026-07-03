@@ -8,6 +8,11 @@ from slack_bolt.async_app import AsyncApp
 
 from ..agent.tools import approve_finding, get_finding, get_stats, list_findings, revoke_finding
 from ..services.llm_service import explain_finding
+from ..usecases.pentest import GetPentestReportUseCase, GetPentestStatusUseCase, StartPentestScanUseCase
+
+_start_pentest = StartPentestScanUseCase()
+_get_pentest_status = GetPentestStatusUseCase()
+_get_pentest_report = GetPentestReportUseCase()
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +101,167 @@ def register_commands(app: AsyncApp):
             f"✅ Approved: {sta.get('approved', 0)}  ❌ Revoked: {sta.get('revoked', 0)}"
         )
         await respond(text)
+
+
+    @app.command("/pentest")
+    async def cmd_pentest(ack, respond, command):
+        await ack()
+        text = (command.get("text") or "").strip()
+        logger.info("cmd_pentest raw_text=%r user=%s", text, command.get("user_id"))
+        parts = text.split()
+        user_id = command["user_id"]
+
+        # "/pentest status <scan_id>"
+        if parts and parts[0].strip("`").lower() == "status":
+            scan_id = parts[1].strip("`") if len(parts) > 1 else ""
+            if not scan_id:
+                await respond("Usage: `/pentest status <scan_id>`")
+                return
+            logger.info("cmd_pentest status user=%s scan_id=%s", user_id, scan_id)
+            rec = await _get_pentest_status.execute(scan_id)
+            if rec is None:
+                await respond(f"Scan `{scan_id}` không tìm thấy.")
+                return
+            icon = {"pending": "⏳", "running": "🔄", "completed": "✅", "failed": "❌"}.get(rec.status, "⚪")
+            msg = (
+                f"{icon} *Pentest Scan* `{rec.scan_id[:8]}...`\n"
+                f"Target: `{rec.target_url}`\n"
+                f"Status: *{rec.status}*  |  Mode: {rec.scan_mode}  |  Findings: {rec.total_findings}"
+            )
+            if rec.error_message:
+                msg += f"\nLỗi: `{rec.error_message[:200]}`"
+            await respond(msg)
+            return
+
+        # "/pentest report <scan_id>"
+        if parts and parts[0].strip("`").lower() == "report":
+            scan_id = parts[1].strip("`") if len(parts) > 1 else ""
+            if not scan_id:
+                await respond("Usage: `/pentest report <scan_id>`")
+                return
+            logger.info("cmd_pentest report user=%s scan_id=%s", user_id, scan_id)
+            scan, findings = await _get_pentest_report.execute(scan_id)
+            if scan is None:
+                await respond(f"Scan `{scan_id}` không tìm thấy.")
+                return
+            _SEV_ICON = {"critical": "🔴", "high": "🟠", "medium": "🟡", "low": "🟢", "info": "⚪"}
+            duration = ""
+            if scan.started_at and scan.completed_at:
+                secs = int((scan.completed_at - scan.started_at).total_seconds())
+                duration = f"  |  Thời gian: {secs}s"
+            header = (
+                f"*Pentest Report* — `{scan.scan_id[:8]}...`\n"
+                f"Target: `{scan.target_url}`  |  Mode: {scan.scan_mode}"
+                f"  |  Status: *{scan.status}*{duration}\n"
+                f"Tổng findings: *{scan.total_findings}*\n"
+            )
+            if not findings:
+                await respond(header + "_Không có findings nào._")
+                return
+            lines = [header]
+            for f in findings:
+                icon = _SEV_ICON.get(f["severity"], "⚪")
+                url_display = (f["file_path"] or "")[:60]
+                first_line = (f["message"] or "").splitlines()[0][:100]
+                lines.append(
+                    f"{icon} *#{f['id']}* `{f['rule_id']}` [{f['severity'].upper()}]\n"
+                    f"   URL: `{url_display}`\n"
+                    f"   {first_line}\n"
+                    f"   Status: `{f['status']}`  — dùng `/explain {f['id']}` để phân tích"
+                )
+            await respond("\n".join(lines))
+            return
+
+        # "/pentest <url> [quick|standard|full]"
+        if not parts:
+            await respond(
+                "Usage:\n"
+                "  `/pentest <url>` — start quick scan\n"
+                "  `/pentest <url> quick|standard|full` — choose scan depth\n"
+                "  `/pentest status <scan_id>` — check scan status\n"
+                "  `/pentest report <scan_id>` — view full findings report"
+            )
+            return
+
+        target_url = _parse_url(parts[0])
+        scan_mode = parts[1].lower() if len(parts) > 1 else "quick"
+        if scan_mode not in ("quick", "standard", "full"):
+            scan_mode = "quick"
+
+        if not target_url.startswith(("http://", "https://")):
+            await respond(f"URL không hợp lệ. Nhận được: `{parts[0]}`")
+            return
+
+        logger.info("cmd_pentest user=%s target=%s mode=%s", user_id, target_url, scan_mode)
+        await respond(f"⏳ Đang khởi tạo pentest scan cho `{target_url}` (mode={scan_mode})...")
+
+        result = await _start_pentest.execute(target_url, requested_by=user_id, scan_mode=scan_mode)
+
+        if result.status == "rejected":
+            await respond(f"❌ Bị từ chối: {result.message}")
+            return
+
+        sid = result.scan_id
+        await respond(
+            f"✅ Scan đã bắt đầu!\n"
+            f"Scan ID: `{sid}`\n"
+            f"Target: `{result.target_url}`\n"
+            f"Mode: {scan_mode}\n\n"
+            f"*Theo dõi & xem kết quả:*\n"
+            f"  • `/pentest status {sid}` — kiểm tra tiến trình\n"
+            f"  • `/pentest report {sid}` — xem danh sách findings sau khi hoàn thành\n"
+            f"  • `/explain <finding_id>` — phân tích chi tiết từng lỗ hổng\n"
+            f"  • `/findings high` — xem tất cả findings HIGH trong hệ thống\n"
+            f"  • Hoặc chat trực tiếp: _\"phân tích kết quả scan {sid[:8]}...\"_"
+        )
+
+
+    @app.command("/help")
+    async def cmd_help(ack, respond):
+        await ack()
+        await respond(
+            "*DevSec Agent — Hướng dẫn sử dụng*\n\n"
+            "*Pentest (kiểm thử xâm nhập)*\n"
+            "  `/pentest <url>` — bắt đầu quick scan (headers, CORS, info disclosure)\n"
+            "  `/pentest <url> standard` — scan tiêu chuẩn (+ SQLi, XSS, path traversal...)\n"
+            "  `/pentest <url> full` — scan toàn diện (tất cả 30+ checks)\n"
+            "  `/pentest status <scan_id>` — kiểm tra tiến trình scan\n"
+            "  `/pentest report <scan_id>` — xem báo cáo findings của scan\n\n"
+            "*Findings (lỗ hổng từ CI/CD)*\n"
+            "  `/findings` — danh sách findings cần review\n"
+            "  `/findings critical|high|medium|low` — lọc theo mức độ\n"
+            "  `/explain <id>` — phân tích chi tiết finding\n"
+            "  `/approve <id> <lý do>` — phê duyệt finding (lý do tối thiểu 20 ký tự)\n"
+            "  `/revoke <id> <lý do>` — từ chối finding\n\n"
+            "*Thống kê*\n"
+            "  `/secstats` — dashboard tổng quan số lượng findings theo severity & status\n\n"
+            "*Chat với Agent*\n"
+            "  Nhắn tin trực tiếp vào channel để hỏi agent phân tích, triage, hoặc gợi ý fix.\n"
+            "  Ví dụ: _\"phân tích finding #12\"_, _\"tạo PR fix cho finding #5\"_,\n"
+            "  _\"scan https://example.com và cho tôi biết lỗ hổng nào nghiêm trọng nhất\"_"
+        )
+
+
+def _parse_url(raw: str) -> str:
+    """Normalize a URL from Slack slash command text.
+
+    Slack may format URLs in several ways:
+    - <https://example.com>              — angle-bracket wrapped
+    - <https://example.com|example.com> — wrapped with display text
+    - example.com                        — scheme stripped by Slack composer
+    - `example.com`                      — backtick code-span from Slack
+    """
+    url = raw.strip()
+    # Strip backtick code-span formatting (` or ```)
+    url = url.strip("`")
+    # Strip Slack angle-bracket link format
+    if url.startswith("<") and url.endswith(">"):
+        url = url[1:-1]
+        url = url.split("|")[0]
+    # Auto-prepend https:// when Slack stripped the scheme
+    if url and "://" not in url:
+        url = "https://" + url
+    return url
 
 
 def _parse_id(text: str | None) -> int | None:

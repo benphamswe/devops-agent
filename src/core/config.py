@@ -68,6 +68,13 @@ class Settings(BaseSettings):
     # Context window management
     agent_max_messages: int = 40
 
+    # Pentest engine
+    # Comma-separated list of allowed target domains (e.g. "example.com,staging.example.com").
+    # Empty string = no restriction (dev mode only — always set this in production).
+    pentest_allowed_scopes: list[str] = []
+    # Maximum wall-clock time (seconds) for a single pentest scan before it is killed.
+    pentest_scan_timeout: int = 600
+
     # App
     app_env: str = "development"
     log_level: str = "INFO"

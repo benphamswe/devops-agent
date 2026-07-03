@@ -28,7 +28,7 @@ from langgraph.prebuilt import create_react_agent
 
 from ..core.config import settings
 from ..llm.factory import get_llm
-from .lc_tools import ANALYSIS_TOOLS, AUDIT_TOOLS, REMEDIATION_TOOLS, TRIAGE_TOOLS
+from .lc_tools import ANALYSIS_TOOLS, AUDIT_TOOLS, PENTEST_TOOLS, REMEDIATION_TOOLS, TRIAGE_TOOLS
 from .reflection import reflection_node, reflection_should_retry
 from .state import AgentState
 
@@ -92,6 +92,28 @@ QUY TẮC:
 - Trả lời bằng tiếng Việt.
 - Chỉ xử lý approve/revoke. KHÔNG tạo PR."""
 
+_PENTEST_PROMPT = """Bạn là Pentest Agent — chuyên gia điều phối kiểm thử xâm nhập (penetration testing).
+
+Nhiệm vụ: khởi chạy scan, kiểm tra trạng thái, và trình bày kết quả pentest.
+
+QUY TRÌNH:
+1. "scan / pentest / kiểm tra <URL>" → gọi tool_start_pentest(target_url, scan_mode)
+   - scan_mode: 'quick' (nhanh, bề mặt), 'standard' (mặc định), 'full' (toàn diện)
+   - Luôn hỏi xác nhận URL mục tiêu TRƯỚC KHI gọi tool — pentest chỉ được phép trên target được ủy quyền
+2. Sau khi có scan_id → báo cho user và hướng dẫn dùng tool_get_pentest_status(scan_id) để theo dõi
+3. "trạng thái scan <scan_id>" → gọi tool_get_pentest_status(scan_id)
+4. "kết quả / findings của scan <scan_id>" → gọi tool_list_findings(status=None, limit=20) lọc tool='pentest'
+5. Giải thích từng lỗ hổng tìm được: loại, mức độ, URL bị ảnh hưởng, cách khắc phục
+
+QUY TẮC BẮT BUỘC:
+- PHẢI xác nhận URL mục tiêu trước khi chạy scan — không bao giờ scan mà không có sự đồng ý rõ ràng
+- Không bao giờ scan target ngoài phạm vi được ủy quyền
+- Chỉ báo cáo và phân tích. KHÔNG tự approve/revoke/tạo PR.
+- Mỗi lần chỉ scan 1 target
+- Nếu scan bị từ chối vì out-of-scope, giải thích rõ cho user
+
+- Trả lời bằng tiếng Việt, dùng emoji Slack (🔴 critical · 🟠 high · 🟡 medium · 🟢 low)"""
+
 _TRIAGE_PROMPT = """Bạn là Triage Agent — chuyên gia phân loại lỗ hổng (true positive / false positive).
 
 Nhiệm vụ: đánh giá finding có phải vấn đề thật sự hay báo động giả, và gom nhóm lỗi trùng lặp.
@@ -126,6 +148,12 @@ _TRIAGE_KW = re.compile(
     r"tương\s*quan|correlat)",
     re.IGNORECASE | re.UNICODE,
 )
+_PENTEST_KW = re.compile(
+    r"(pentest|pen\s*test|kiểm\s*thử\s*xâm\s*nhập|scan.*url|scan.*web|"
+    r"deep.?eye|vulnerability\s*scan|web\s*scan|security\s*scan|"
+    r"chạy\s*scan|bắt\s*đầu\s*scan|scan\s*target|scan.*http)",
+    re.IGNORECASE | re.UNICODE,
+)
 # Short affirmations — route based on conversation history instead of keyword matching
 _AFFIRMATION = re.compile(
     r"^(confirm|yes|ok|được|đồng\s*ý|xác\s*nhận|ừ|oke|sure|có|tiến\s*hành|làm\s*đi|đi\s*thôi|go|proceed|tiếp tục)\s*[!.]*$",
@@ -144,7 +172,11 @@ def _classify_intent(text: str, history: list | None = None) -> str:
                 return "audit"
             if _TRIAGE_KW.search(content):
                 return "triage"
+            if _PENTEST_KW.search(content):
+                return "pentest"
 
+    if _PENTEST_KW.search(text):
+        return "pentest"
     if _REMEDIATION_KW.search(text):
         return "remediation"
     if _AUDIT_KW.search(text):
@@ -171,6 +203,8 @@ def _intent_from_recent_history(history: list) -> str | None:
             return "remediation"
         if _TRIAGE_KW.search(content):
             return "triage"
+        if _PENTEST_KW.search(content):
+            return "pentest"
     return None
 
 # ---------------------------------------------------------------------------
@@ -201,6 +235,12 @@ triage_subgraph = create_react_agent(
     model=get_llm(),
     tools=TRIAGE_TOOLS,
     prompt=_TRIAGE_PROMPT,
+)
+
+pentest_subgraph = create_react_agent(
+    model=get_llm(),
+    tools=PENTEST_TOOLS,
+    prompt=_PENTEST_PROMPT,
 )
 
 # ---------------------------------------------------------------------------
@@ -265,6 +305,7 @@ async def router_node(state: AgentState) -> dict:
         bool(_REMEDIATION_KW.search(last_msg)),
         bool(_AUDIT_KW.search(last_msg)),
         bool(_TRIAGE_KW.search(last_msg)),
+        bool(_PENTEST_KW.search(last_msg)),
     ])
 
     if is_affirmation or matches == 1:
@@ -429,6 +470,11 @@ async def triage_node(state: AgentState, config) -> dict:
     return await _call_subgraph(triage_subgraph, state, config)
 
 
+async def pentest_node(state: AgentState, config) -> dict:
+    logger.info("node=pentest")
+    return await _call_subgraph(pentest_subgraph, state, config)
+
+
 _checkpointer = None
 
 
@@ -455,6 +501,7 @@ def _build(checkpointer) -> object:
     workflow.add_node("remediation", remediation_node)
     workflow.add_node("audit", audit_node)
     workflow.add_node("triage", triage_node)
+    workflow.add_node("pentest", pentest_node)
     workflow.add_node("reflection", reflection_node)
     workflow.add_node("drain_queue", drain_queue_node)
     workflow.add_node("memory_save", memory_save_node)
@@ -470,6 +517,7 @@ def _build(checkpointer) -> object:
             "remediation": "remediation",
             "audit": "audit",
             "triage": "triage",
+            "pentest": "pentest",
         },
     )
 
@@ -479,6 +527,7 @@ def _build(checkpointer) -> object:
     workflow.add_edge("remediation", "reflection")
     workflow.add_edge("audit", "reflection")
     workflow.add_edge("triage", "reflection")
+    workflow.add_edge("pentest", "reflection")
 
     workflow.add_conditional_edges(
         "reflection",
@@ -488,6 +537,7 @@ def _build(checkpointer) -> object:
             "remediation": "remediation",
             "audit": "audit",
             "triage": "triage",
+            "pentest": "pentest",
             "continue": "drain_queue",
         },
     )
@@ -501,6 +551,7 @@ def _build(checkpointer) -> object:
             "remediation": "remediation",
             "audit": "audit",
             "triage": "triage",
+            "pentest": "pentest",
             "__end__": "memory_save",
         },
     )

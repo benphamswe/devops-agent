@@ -18,6 +18,7 @@ from ..services.embedding_gateway import OpenAICompatEmbeddingGateway
 from ..services.llm_gateway import LangChainLLMGateway
 from ..services.web_research import LangChainWebResearchGateway
 from ..usecases.correlation import CorrelateFindingsUseCase
+from ..usecases.pentest import GetPentestStatusUseCase, StartPentestScanUseCase
 from ..usecases.research import FetchUrlUseCase, SearchWebUseCase
 from ..usecases.retrieval import FindSimilarFindingsUseCase
 from ..usecases.triage import TriageFindingUseCase
@@ -54,6 +55,8 @@ _triage = TriageFindingUseCase(_finding_repo, _code_ctx, _llm_gateway, _retrieve
 _verify_fix = VerifyFixUseCase(_finding_repo, _code_ctx)
 _find_similar = FindSimilarFindingsUseCase(_finding_repo, _retriever)
 _correlate = CorrelateFindingsUseCase(_finding_repo, _llm_gateway)
+_start_pentest = StartPentestScanUseCase()
+_get_pentest_status = GetPentestStatusUseCase()
 
 
 @tool
@@ -180,6 +183,40 @@ async def tool_correlate_findings(severity: str | None = None, limit: int = 200)
     return [g.model_dump() for g in groups]
 
 
+@tool
+async def tool_start_pentest(
+    target_url: str,
+    scan_mode: str = "quick",
+    config: RunnableConfig = None,
+) -> dict:
+    """Start a penetration test against target_url.
+
+    scan_mode: 'quick' (fast surface scan), 'standard' (default depth 2), 'full' (all checks).
+
+    Returns {scan_id, status, message}. The scan runs in the background — call
+    tool_get_pentest_status(scan_id) to check progress and tool_list_findings() with
+    tool='pentest' to see results once completed.
+
+    IMPORTANT: Only call for authorized targets. The tool validates the target against
+    the configured PENTEST_ALLOWED_SCOPES before starting any scan."""
+    user_id = (config.get("configurable") or {}).get("user_id", "agent") if config else "agent"
+    result = await _start_pentest.execute(target_url, requested_by=user_id, scan_mode=scan_mode)
+    return result.model_dump()
+
+
+@tool
+async def tool_get_pentest_status(scan_id: str) -> dict:
+    """Get the current status of a pentest scan by its scan_id.
+
+    Returns {scan_id, target_url, status, scan_mode, total_findings, started_at,
+    completed_at, error_message, requested_by}.
+    status is one of: pending | running | completed | failed."""
+    result = await _get_pentest_status.execute(scan_id)
+    if result is None:
+        return {"error": f"Scan '{scan_id}' not found"}
+    return result.model_dump()
+
+
 # Tool sets per specialist agent
 ANALYSIS_TOOLS = [
     tool_list_findings,
@@ -212,4 +249,13 @@ TRIAGE_TOOLS = [
     tool_find_similar_findings,
     tool_triage_finding,
     tool_correlate_findings,
+]
+
+PENTEST_TOOLS = [
+    tool_start_pentest,
+    tool_get_pentest_status,
+    tool_list_findings,
+    tool_get_finding,
+    tool_search_web,
+    tool_fetch_url,
 ]
