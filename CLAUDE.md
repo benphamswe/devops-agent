@@ -4,6 +4,7 @@ AI-assisted DevSecOps: ingests security findings from CI/CD (Trivy, Semgrep, Sny
 DepCheck, SpotBugs), enriches + stores them, and lets developers triage via a Slack
 LangGraph multi-agent. FastAPI + PostgreSQL + Socket Mode Slack + pluggable LLM providers.
 No separate frontend. Full design: `docs/architecture.md`.
+Visual architecture overview (HTML, dark/light theme): `docs/arch-overview.html`.
 
 ## Rules
 

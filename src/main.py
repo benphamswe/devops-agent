@@ -13,7 +13,24 @@ from .slack.app import slack_app
 from .slack.commands import register_commands
 from .slack.events import register_events
 
-logging.basicConfig(level=settings.log_level, format="%(asctime)s %(levelname)s %(name)s — %(message)s")
+logging.basicConfig(
+    level=settings.log_level,
+    format="%(asctime)s %(levelname)s %(name)s — %(message)s",
+)
+
+# Third-party libraries that are very verbose at DEBUG — cap them at WARNING
+# so app/pentest logs remain readable when LOG_LEVEL=DEBUG.
+for _noisy in (
+    "slack_sdk",
+    "watchfiles",
+    "httpx",
+    "httpcore",
+    "urllib3",
+    "requests",
+    "asyncio",
+    "multipart",
+):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 app = FastAPI(title="DevSec Agent", version="0.1.0")
 app.include_router(webhook.router)

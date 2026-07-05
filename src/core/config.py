@@ -12,8 +12,8 @@ class Settings(BaseSettings):
     github_owner: str
     github_repo: str
 
-    # Active provider for LangGraph agents
-    llm_provider: str = "deepseek"   # deepseek | gemini | openai | anthropic
+    # Active provider — deepseek | gemini | openai | anthropic | ollama | mistral | groq | openrouter | grok | litellm | lmstudio
+    llm_provider: str = "deepseek"
 
     # DeepSeek
     deepseek_api_key: str = ""
@@ -30,6 +30,35 @@ class Settings(BaseSettings):
     # Anthropic
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-opus-4-8"
+
+    # Ollama (local — no API key required)
+    ollama_base_url: str = "http://localhost:11434/v1"
+    ollama_model: str = "llama3.2"
+
+    # Mistral
+    mistral_api_key: str = ""
+    mistral_model: str = "mistral-large-latest"
+
+    # Groq
+    groq_api_key: str = ""
+    groq_model: str = "llama-3.1-70b-versatile"
+
+    # OpenRouter
+    openrouter_api_key: str = ""
+    openrouter_model: str = "openai/gpt-4o"
+
+    # Grok (xAI)
+    grok_api_key: str = ""
+    grok_model: str = "grok-beta"
+
+    # LiteLLM proxy
+    litellm_base_url: str = ""
+    litellm_api_key: str = ""
+    litellm_model: str = "gpt-4o"
+
+    # LM Studio (local — no API key required)
+    lmstudio_base_url: str = "http://localhost:1234/v1"
+    lmstudio_model: str = "local-model"
 
     # Slack
     slack_bot_token: str
