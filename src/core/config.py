@@ -106,7 +106,7 @@ class Settings(BaseSettings):
 
     # App
     app_env: str = "development"
-    log_level: str = "INFO"
+    log_level: str = "DEBUG"
 
 
 settings = Settings()

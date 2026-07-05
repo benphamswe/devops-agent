@@ -13,24 +13,39 @@ from .slack.app import slack_app
 from .slack.commands import register_commands
 from .slack.events import register_events
 
-logging.basicConfig(
-    level=settings.log_level,
-    format="%(asctime)s %(levelname)s %(name)s — %(message)s",
+_LOG_FMT = logging.Formatter("%(asctime)s %(levelname)s %(name)s — %(message)s")
+_NOISY_LIBS = (
+    "slack_sdk", "watchfiles", "httpx", "httpcore",
+    "urllib3", "requests", "asyncio", "multipart",
 )
 
-# Third-party libraries that are very verbose at DEBUG — cap them at WARNING
-# so app/pentest logs remain readable when LOG_LEVEL=DEBUG.
-for _noisy in (
-    "slack_sdk",
-    "watchfiles",
-    "httpx",
-    "httpcore",
-    "urllib3",
-    "requests",
-    "asyncio",
-    "multipart",
-):
-    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
+def _configure_logging() -> None:
+    """Set up root logger and suppress noisy third-party libs.
+
+    Called at import time AND again in the startup event so the config
+    survives uvicorn's dictConfig call, which runs after app import and
+    resets root-logger handlers on hot-reload.
+    """
+    level = getattr(logging, settings.log_level.upper(), logging.INFO)
+
+    root = logging.getLogger()
+    root.setLevel(level)
+
+    # Replace handlers unconditionally — avoids duplicate lines and ensures
+    # our format wins regardless of what uvicorn or prior basicConfig installed.
+    for h in root.handlers[:]:
+        root.removeHandler(h)
+    _h = logging.StreamHandler()
+    _h.setFormatter(_LOG_FMT)
+    _h.setLevel(level)
+    root.addHandler(_h)
+
+    for _lib in _NOISY_LIBS:
+        logging.getLogger(_lib).setLevel(logging.WARNING)
+
+
+_configure_logging()  # import-time: covers first startup before uvicorn's own dictConfig
 
 app = FastAPI(title="DevSec Agent", version="0.1.0")
 app.include_router(webhook.router)
@@ -48,6 +63,7 @@ register_events(slack_app)
 
 @app.on_event("startup")
 async def startup():
+    _configure_logging()  # re-apply after uvicorn's dictConfig to restore our format/level
     await init_db()
     await init_graph()
     handler = AsyncSocketModeHandler(slack_app, settings.slack_app_token)

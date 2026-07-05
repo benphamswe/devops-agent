@@ -161,6 +161,9 @@ async def download_artifact_files(artifact: dict) -> list[tuple[str, bytes]]:
     download_url = artifact["archive_download_url"]
     async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
         resp = await client.get(download_url, headers=_headers())
+        if resp.status_code == 410:
+            logger.warning("Artifact %s has expired (410 Gone) — skipping", artifact.get("name"))
+            return []
         resp.raise_for_status()
 
     files = []
