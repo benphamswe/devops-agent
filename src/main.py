@@ -68,5 +68,9 @@ async def startup():
     await init_graph()
     handler = AsyncSocketModeHandler(slack_app, settings.slack_app_token)
     asyncio.create_task(handler.start_async())
-    asyncio.create_task(GitHubPoller().start())
-    logging.getLogger(__name__).info("DevSec Agent started — Slack Socket Mode + GitHub Poller active")
+    if settings.enable_poller:
+        asyncio.create_task(GitHubPoller().start())
+    logging.getLogger(__name__).info(
+        "DevSec Agent started — Slack Socket Mode + GitHub Poller %s",
+        "active" if settings.enable_poller else "disabled",
+    )

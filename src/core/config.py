@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     github_webhook_secret: str = ""   # HMAC-SHA256 secret for GitHub PR webhooks
 
     # Poller
+    enable_poller: bool = True
     polling_interval_seconds: int = 300
     polling_workflow_name: str = ""   # empty = all workflows
     polling_branch: str = "main"
