@@ -104,6 +104,8 @@ class Settings(BaseSettings):
     pentest_allowed_scopes: list[str] = []
     # Maximum wall-clock time (seconds) for a single pentest scan before it is killed.
     pentest_scan_timeout: int = 600
+    # Directory where HTML reports are saved (one file per scan_id).
+    pentest_reports_dir: str = "pentest_reports"
 
     # App
     app_env: str = "development"

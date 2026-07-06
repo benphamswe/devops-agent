@@ -104,10 +104,17 @@ def register_commands(app: AsyncApp):
 
 
     @app.command("/pentest")
-    async def cmd_pentest(ack, respond, command):
+    async def cmd_pentest(ack, respond, command, client):
         await ack()
         text = (command.get("text") or "").strip()
         logger.info("cmd_pentest raw_text=%r user=%s", text, command.get("user_id"))
+        try:
+            await _handle_pentest(respond, command, client, text)
+        except Exception:
+            logger.exception("cmd_pentest unhandled error text=%r", text)
+            await respond("Lỗi nội bộ — xem log để biết chi tiết.")
+
+    async def _handle_pentest(respond, command, client, text):
         parts = text.split()
         user_id = command["user_id"]
 
@@ -144,32 +151,53 @@ def register_commands(app: AsyncApp):
             if scan is None:
                 await respond(f"Scan `{scan_id}` không tìm thấy.")
                 return
-            _SEV_ICON = {"critical": "🔴", "high": "🟠", "medium": "🟡", "low": "🟢", "info": "⚪"}
+
             duration = ""
             if scan.started_at and scan.completed_at:
                 secs = int((scan.completed_at - scan.started_at).total_seconds())
-                duration = f"  |  Thời gian: {secs}s"
+                duration = f"{secs}s"
+
+            # Severity summary counts
+            sev_counts = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+            for f in findings:
+                sev_counts[f["severity"]] = sev_counts.get(f["severity"], 0) + 1
+
+            summary_parts = [
+                f"🔴 {sev_counts['critical']} Critical",
+                f"🟠 {sev_counts['high']} High",
+                f"🟡 {sev_counts['medium']} Medium",
+                f"🟢 {sev_counts['low']} Low",
+            ]
             header = (
                 f"*Pentest Report* — `{scan.scan_id[:8]}...`\n"
-                f"Target: `{scan.target_url}`  |  Mode: {scan.scan_mode}"
-                f"  |  Status: *{scan.status}*{duration}\n"
-                f"Tổng findings: *{scan.total_findings}*\n"
+                f"Target: `{scan.target_url}`  |  Mode: `{scan.scan_mode}`"
+                f"  |  Status: `{scan.status}`"
+                + (f"  |  Duration: {duration}" if duration else "") + "\n"
+                f"Findings: *{scan.total_findings}*  —  "
+                + "  ".join(summary_parts) + "\n"
             )
+
             if not findings:
                 await respond(header + "_Không có findings nào._")
                 return
-            lines = [header]
-            for f in findings:
-                icon = _SEV_ICON.get(f["severity"], "⚪")
-                url_display = (f["file_path"] or "")[:60]
-                first_line = (f["message"] or "").splitlines()[0][:100]
-                lines.append(
-                    f"{icon} *#{f['id']}* `{f['rule_id']}` [{f['severity'].upper()}]\n"
-                    f"   URL: `{url_display}`\n"
-                    f"   {first_line}\n"
-                    f"   Status: `{f['status']}`  — dùng `/explain {f['id']}` để phân tích"
-                )
-            await respond("\n".join(lines))
+
+            # Upload HTML report to Slack
+            import os
+            html_path = scan.report_html_path
+            if html_path and os.path.exists(html_path):
+                try:
+                    await client.files_upload_v2(
+                        channel=command["channel_id"],
+                        file=html_path,
+                        filename=f"pentest-report-{scan.scan_id[:8]}.html",
+                        initial_comment=header,
+                    )
+                    logger.info("cmd_pentest report: HTML uploaded scan_id=%s", scan_id)
+                except Exception as e:
+                    logger.warning("cmd_pentest report: file upload failed: %s", e)
+                    await respond(header + f"_Upload thất bại: {e}_")
+            else:
+                await respond(header + "_Scan này chưa có file HTML (scan failed hoặc chưa hoàn thành)._")
             return
 
         # "/pentest <url> [quick|standard|full]"
@@ -269,3 +297,5 @@ def _parse_id(text: str | None) -> int | None:
         return int((text or "").strip())
     except (ValueError, TypeError):
         return None
+
+

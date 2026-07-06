@@ -77,6 +77,7 @@ class PentestScan(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     requested_by: Mapped[str] = mapped_column(String(128))
+    report_html_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
 
 class AgentMemory(Base):
