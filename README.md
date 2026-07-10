@@ -260,7 +260,7 @@ env DATABASE_URL=postgresql+asyncpg://devsec:devsec@localhost:5432/devsec alembi
 
 # 6. Chạy app
 env DATABASE_URL=postgresql+asyncpg://devsec:devsec@localhost:5432/devsec \
-  uvicorn src.main:app --reload --reload-dir src --port 8000
+  uvicorn app.main:app --reload --reload-dir app --port 8000
 
 # (tuỳ chọn) chạy test
 pytest
@@ -305,42 +305,79 @@ python3 -c "import secrets; print(secrets.token_hex(16))"
 
 ```
 devsec-agent/
-├── src/
-│   ├── main.py                  # FastAPI app, startup: init_db + Slack + Poller
-│   ├── api/
-│   │   ├── findings.py          # GET /findings/, GET /findings/{id}
-│   │   └── webhook.py           # POST /webhook/pipeline-complete
-│   ├── agent/
-│   │   ├── agent.py             # Entry point — DevSecAgent, retry logic, guardrails L4, thread_id
-│   │   ├── graph.py             # LangGraph StateGraph: router → 3 specialists + MemorySaver
-│   │   ├── state.py             # AgentState(TypedDict): messages, user_id, next
-│   │   ├── lc_tools.py          # @tool wrappers cho LangGraph (6 tools)
-│   │   └── tools.py             # Tool implementations (DB queries, GitHub PR logic)
-│   ├── core/
-│   │   ├── config.py            # Pydantic Settings (LLM_PROVIDER + all provider keys)
-│   │   ├── db.py                # SQLAlchemy async engine
-│   │   └── guardrails.py        # ScrubbingService + InjectionGuardrail
-│   ├── llm/
-│   │   ├── factory.py           # get_llm() — dynamic import từ registry
-│   │   └── providers/
-│   │       ├── deepseek.py      # ChatOpenAI(base_url=api.deepseek.com)
-│   │       ├── gemini.py        # ChatOpenAI(base_url=generativelanguage...)
-│   │       ├── openai.py        # ChatOpenAI()
-│   │       └── anthropic.py     # ChatAnthropic()
-│   ├── models/
-│   │   └── entities.py          # Finding ORM (TIMESTAMPTZ, dedup_hash unique)
-│   ├── services/
-│   │   ├── processor.py         # Pipeline: artifact → parse → enrich → scrub → dedup → store
-│   │   ├── normalizer.py        # Parsers: SARIF / Trivy JSON / DepCheck / SpotBugs XML
-│   │   ├── enricher.py          # CWE name + OWASP Top 10 2021 + CVSS fallback
-│   │   ├── github_client.py     # GitHub API: artifacts, branch, commit, PR, PR files, PR comment
-│   │   ├── poller.py            # GitHubPoller — background asyncio loop, delta poll
-│   │   ├── pr_reviewer.py       # PR Review Bot: query findings → LLM → post GitHub comment
-│   │   └── llm_service.py       # Single-turn LLM (dùng cho /explain command)
-│   └── slack/
-│       ├── app.py               # slack_app instance (tách riêng tránh circular import)
-│       ├── events.py            # handle_message + notify_new_finding
-│       └── commands.py          # /findings /explain /approve /revoke /secstats
+├── app/
+│   ├── main.py                          # FastAPI app, startup: init_db + Slack + Poller
+│   ├── domain/
+│   │   ├── base.py                      # DeclarativeBase
+│   │   ├── entities/
+│   │   │   ├── finding.py               # Finding ORM (TIMESTAMPTZ, dedup_hash unique, embedding)
+│   │   │   ├── agent_memory.py          # AgentMemory ORM
+│   │   │   └── pentest_scan.py          # PentestScan ORM
+│   │   ├── value_objects/
+│   │   │   ├── severity.py
+│   │   │   ├── finding_status.py
+│   │   │   └── scan_status.py
+│   │   └── exceptions/
+│   │       └── domain_errors.py
+│   ├── application/
+│   │   ├── use_cases/                   # One file per business workflow
+│   │   │   ├── triage.py
+│   │   │   ├── verification.py
+│   │   │   ├── correlation.py
+│   │   │   ├── research.py
+│   │   │   ├── retrieval.py
+│   │   │   └── pentest.py
+│   │   ├── dto/                         # Pydantic input/output shapes
+│   │   └── ports/
+│   │       └── ports.py                 # ABCs: LLMGateway, EmbeddingGateway, WebResearchGateway
+│   ├── infrastructure/
+│   │   ├── databases/
+│   │   │   └── engine.py                # SQLAlchemy async engine + session
+│   │   ├── repositories/
+│   │   │   ├── finding_repository.py
+│   │   │   ├── finding_retriever.py     # Lexical + vector (pgvector) retrieval
+│   │   │   └── memory_repository.py
+│   │   ├── llm/
+│   │   │   ├── factory.py               # get_llm() — dynamic provider lookup
+│   │   │   ├── gateway.py               # LLMGateway implementation
+│   │   │   ├── manager.py               # Lifecycle, retry, fallback
+│   │   │   └── providers/               # anthropic, openai, gemini, deepseek, ollama, …
+│   │   ├── embeddings/
+│   │   │   └── embedding_gateway.py     # EmbeddingGateway (Gemini / OpenAI / local)
+│   │   ├── graph/
+│   │   │   ├── graph.py                 # LangGraph StateGraph wiring
+│   │   │   ├── state.py                 # AgentState TypedDict
+│   │   │   ├── supervisor.py            # Multi-agent router node
+│   │   │   ├── tools.py                 # @tool wrappers → use cases (sole bridge)
+│   │   │   ├── tools_impl.py
+│   │   │   ├── hitl.py                  # Human-in-the-loop interrupt
+│   │   │   ├── reflection.py            # Self-critique node
+│   │   │   └── agent.py                 # DevSecAgent entry point
+│   │   ├── parsers/
+│   │   │   ├── processor.py             # Pipeline: artifact → parse → enrich → scrub → dedup → store
+│   │   │   ├── normalizer.py            # SARIF / Trivy JSON / DepCheck / SpotBugs XML
+│   │   │   └── enricher.py              # CWE name + OWASP Top 10 2021 + CVSS fallback
+│   │   ├── integrations/
+│   │   │   ├── github_client.py         # GitHub API: artifacts, PR, PR comment
+│   │   │   ├── pr_reviewer.py           # PR Review Bot
+│   │   │   └── code_context.py
+│   │   ├── scheduler/
+│   │   │   └── poller.py                # GitHubPoller — background asyncio loop
+│   │   └── tools/
+│   │       ├── pentest/                 # Pentest engine + 30+ security modules
+│   │       └── research/
+│   │           └── web_research.py
+│   ├── interfaces/
+│   │   ├── api/
+│   │   │   ├── findings.py              # GET /findings/, GET /findings/{id}
+│   │   │   └── webhook.py               # POST /webhook/pipeline-complete
+│   │   └── slack/
+│   │       ├── app.py                   # slack_app instance
+│   │       ├── events.py                # handle_message + notify_new_finding
+│   │       └── commands.py              # /findings /explain /approve /revoke /secstats
+│   └── shared/
+│       ├── config.py                    # Pydantic Settings — single source of truth
+│       └── guardrails.py                # ScrubbingService + InjectionGuardrail
 ├── migrations/
 │   └── versions/                # Alembic migrations
 ├── docs/

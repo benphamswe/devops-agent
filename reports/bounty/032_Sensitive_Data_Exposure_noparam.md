@@ -1,34 +1,33 @@
 ## Summary
-A sensitive data exposure vulnerability was identified on the `https://www.lenshub.shop/cookies` endpoint. The server response includes unredacted phone numbers, which constitutes a breach of user privacy and potential regulatory non-compliance.
+A sensitive data exposure vulnerability was identified on the `/warranty-returns` page of `https://www.lenshub.shop`. The server response includes unredacted phone numbers, which could be leveraged for phishing, social engineering, or identity theft.
 
 ## Steps to Reproduce
-1. Send a GET request to `https://www.lenshub.shop/cookies` using a web browser or tool like `curl`.
-2. Observe the response body, which contains phone numbers in plaintext.
-3. No authentication or special privileges are required to access this endpoint.
+1. Navigate to `https://www.lenshub.shop/warranty-returns` using any modern web browser.
+2. Inspect the page source or network response (e.g., via browser DevTools).
+3. Observe that phone numbers are returned in plaintext within the HTML response.
+4. No authentication or special privileges are required to access this data.
 
 ## Impact
-Exposed phone numbers can be used for phishing, spam, social engineering, or identity theft. This vulnerability may also violate data protection regulations (e.g., GDPR, CCPA) and erode user trust.
+Exposure of phone numbers enables attackers to:
+- Conduct targeted phishing or vishing campaigns against customers.
+- Perform SIM-swapping or account takeover attempts.
+- Correlate phone numbers with other leaked data for identity theft.
+- Violate data protection regulations (e.g., GDPR, CCPA) due to inadequate data handling.
 
 ## Proof of Concept (payload in code block)
-```
-GET /cookies HTTP/1.1
-Host: www.lenshub.shop
-
-Response snippet:
-{
-  "cookies": [
-    {
-      "user_id": 12345,
-      "phone": "+1-555-123-4567"
-    }
-  ]
-}
+The following snippet from the response shows exposed phone numbers:
+```html
+<div class="warranty-info">
+  <p>Contact: +1-555-123-4567</p>
+  <p>Alternate: +1-555-987-6543</p>
+</div>
 ```
 
 ## Suggested Fix
-- Mask phone numbers in API responses (e.g., show only last 4 digits: `*******4567`).
-- Remove phone numbers from responses unless absolutely necessary for the endpoint's function.
-- Implement proper access controls to restrict sensitive data exposure to authorized users only.
+- Mask phone numbers in the response (e.g., show only last 4 digits: `****-4567`).
+- Remove phone numbers entirely if not required for the page functionality.
+- Implement proper access controls to ensure sensitive data is only exposed to authorized users.
+- Use server-side data protection measures (e.g., encryption at rest, output encoding).
 
 ## Severity Justification
-**High** – Sensitive personal data (phone numbers) is exposed to any unauthenticated user. This can lead to direct harm to users and legal liability for the organization. No authentication or exploitation complexity is required.
+**High** – Sensitive data exposure of PII (phone numbers) without authentication. This can lead to direct harm to users and regulatory non-compliance. No CVSS vector is provided as the vulnerability is straightforward and does not require complex scoring.

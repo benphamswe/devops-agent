@@ -127,8 +127,13 @@ def register_commands(app: AsyncApp):
             logger.info("cmd_pentest status user=%s scan_id=%s", user_id, scan_id)
             rec = await _get_pentest_status.execute(scan_id)
             if rec is None:
+                logger.warning("cmd_pentest status: scan not found scan_id=%s", scan_id)
                 await respond(f"Scan `{scan_id}` không tìm thấy.")
                 return
+            logger.info(
+                "cmd_pentest status: found scan_id=%s status=%s findings=%d",
+                scan_id, rec.status, rec.total_findings,
+            )
             icon = {"pending": "⏳", "running": "🔄", "completed": "✅", "failed": "❌"}.get(rec.status, "⚪")
             msg = (
                 f"{icon} *Pentest Scan* `{rec.scan_id[:8]}...`\n"
@@ -149,8 +154,13 @@ def register_commands(app: AsyncApp):
             logger.info("cmd_pentest report user=%s scan_id=%s", user_id, scan_id)
             scan, findings = await _get_pentest_report.execute(scan_id)
             if scan is None:
+                logger.warning("cmd_pentest report: scan not found scan_id=%s", scan_id)
                 await respond(f"Scan `{scan_id}` không tìm thấy.")
                 return
+            logger.info(
+                "cmd_pentest report: found scan_id=%s status=%s findings=%d html_path=%r",
+                scan_id, scan.status, len(findings), scan.report_html_path,
+            )
 
             duration = ""
             if scan.started_at and scan.completed_at:
@@ -197,6 +207,10 @@ def register_commands(app: AsyncApp):
                     logger.warning("cmd_pentest report: file upload failed: %s", e)
                     await respond(header + f"_Upload thất bại: {e}_")
             else:
+                logger.warning(
+                    "cmd_pentest report: no HTML file scan_id=%s html_path=%r",
+                    scan_id, html_path,
+                )
                 await respond(header + "_Scan này chưa có file HTML (scan failed hoặc chưa hoàn thành)._")
             return
 

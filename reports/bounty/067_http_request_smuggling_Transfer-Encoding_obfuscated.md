@@ -1,38 +1,38 @@
+```markdown
 ## Summary
-A high-severity HTTP Request Smuggling vulnerability (TE.TE desync) was identified at `https://www.lenshub.shop/trust`. By obfuscating the `Transfer-Encoding` header with an extra space before the colon (`Transfer-Encoding : chunked`), the front-end and back-end servers disagree on which header to process, enabling request smuggling.
+A TE.TE HTTP Request Smuggling vulnerability was identified at `https://www.lenshub.shop/products/5`. By obfuscating the `Transfer-Encoding` header (e.g., appending a space before the colon), the front-end and back-end servers disagree on which header to process. This desynchronization allows an attacker to inject arbitrary HTTP requests, potentially leading to cache poisoning, session hijacking, or bypassing security controls.
 
 ## Steps to Reproduce
-1. Send a crafted HTTP request to `https://www.lenshub.shop/trust` with an obfuscated `Transfer-Encoding` header.
-2. Observe that the front-end server interprets the obfuscated header as invalid and falls back to `Content-Length`, while the back-end processes it as `chunked`.
-3. This desynchronization allows an attacker to prepend a malicious request body that will be interpreted as a new request by the back-end.
+1. Send a crafted HTTP request to the target URL with an obfuscated `Transfer-Encoding` header.
+2. Observe that the front-end server processes the obfuscated header as valid, while the back-end interprets the legitimate `Transfer-Encoding: chunked` header.
+3. The desync causes the back-end to treat subsequent bytes as a new request, enabling smuggling.
 
 ## Impact
-An attacker can:
-- Poison the socket connection to hijack subsequent user requests.
-- Bypass security controls (e.g., WAF, authentication).
-- Perform cache poisoning, session hijacking, or data theft.
-- Potentially execute reflected XSS or SSRF depending on application logic.
+- **Cache poisoning**: Inject responses that poison the cache for other users.
+- **Session hijacking**: Steal cookies or tokens from other users' requests.
+- **Bypass WAF/ACLs**: Smuggle requests that bypass front-end security checks.
+- **Data exfiltration**: Access internal endpoints or sensitive data.
 
-## Proof of Concept (payload in code block)
+## Proof of Concept
 ```http
-POST /trust HTTP/1.1
+POST /products/5 HTTP/1.1
 Host: www.lenshub.shop
-Content-Length: 44
+Content-Type: application/x-www-form-urlencoded
+Content-Length: 4
 Transfer-Encoding : chunked
 
-0
-
+1a
 GET /admin HTTP/1.1
 Host: internal.lenshub.shop
-Foo: bar
+X-Ignore: X
 ```
 
 ## Suggested Fix
-- Reject any request with multiple or malformed `Transfer-Encoding` headers.
-- Normalize header parsing to ignore whitespace variations.
-- Migrate to HTTP/2 to eliminate header parsing ambiguities.
-- Implement strict request validation at the reverse proxy level.
+- Strictly validate `Transfer-Encoding` headers: reject requests with multiple or malformed values (e.g., extra spaces, tabs).
+- Normalize headers before processing (e.g., strip whitespace around header names).
+- Use HTTP/2 to eliminate header parsing ambiguities.
+- Implement request boundary enforcement (e.g., drop connections on desync detection).
 
 ## Severity Justification
-**Severity: High**  
-This vulnerability allows an attacker to fully desynchronize the front-end and back-end servers, leading to request hijacking, cache poisoning, and potential access to internal endpoints. The attack requires no authentication and can be executed remotely with a single crafted request.
+**High** – The vulnerability enables request smuggling, which can lead to cache poisoning, session hijacking, and bypassing security controls. Exploitation requires no authentication and can impact multiple users.
+```

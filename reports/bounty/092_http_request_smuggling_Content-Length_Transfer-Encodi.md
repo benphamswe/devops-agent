@@ -1,36 +1,39 @@
+```markdown
 ## Summary
-A critical HTTP Request Smuggling vulnerability (CL.TE desync) was identified at `https://www.lenshub.shop/warranty-returns`. The front-end server processes the `Content-Length` header, while the back-end server processes the `Transfer-Encoding: chunked` header. This discrepancy allows an attacker to desynchronize the request boundaries between the two servers, potentially leading to request hijacking, cache poisoning, and security bypass.
+A critical HTTP Request Smuggling vulnerability (CL.TE desync) was identified at `https://www.lenshub.shop/products/2`. The front-end server prioritizes the `Content-Length` header, while the back-end server processes `Transfer-Encoding: chunked`. This discrepancy allows an attacker to desynchronize request boundaries, potentially leading to request hijacking, cache poisoning, and security control bypass.
 
 ## Steps to Reproduce
-1. Send a crafted HTTP request to the target endpoint with both `Content-Length` and `Transfer-Encoding: chunked` headers.
-2. The front-end server uses the `Content-Length` header to determine the request body length, forwarding the entire request to the back-end.
-3. The back-end server processes the `Transfer-Encoding: chunked` header, interpreting the body as chunked data. The attacker-controlled prefix (e.g., `0\r\n\r\nG`) causes the back-end to treat the next request as part of the smuggled prefix.
-4. Observe a significant delay (22.55s vs normal 0.18s) due to the back-end waiting for additional chunked data, confirming the desync.
+1. Send a crafted HTTP/1.1 POST request to `https://www.lenshub.shop/products/2` with both `Content-Length` and `Transfer-Encoding: chunked` headers.
+2. The payload includes a chunked body where the first chunk is a complete smuggled request (e.g., `GPOST /admin HTTP/1.1`), followed by a zero-length chunk.
+3. Observe the response delay: the server takes ~19.79 seconds (vs. normal ~0.50s), indicating the back-end is waiting for additional chunks due to desync.
+4. Confirm smuggling by sending a subsequent normal request and observing it being appended to the smuggled prefix.
 
 ## Impact
-- **Request Hijacking**: An attacker can prepend malicious content to subsequent user requests, stealing session tokens or credentials.
-- **Cache Poisoning**: Smuggled requests can poison web caches, serving malicious content to other users.
-- **Security Bypass**: WAF or access controls can be bypassed by splitting requests across boundaries.
-- **Widespread Exploitation**: This vulnerability can affect all users interacting with the application, as the desync persists across connections.
+- **Request Hijacking**: An attacker can prepend malicious requests to legitimate user requests, stealing session tokens or credentials.
+- **Cache Poisoning**: Smuggled responses can be cached and served to other users, defacing the site or injecting malware.
+- **Security Bypass**: WAF, rate limiting, and authentication checks can be bypassed by splitting requests across the front-end/back-end boundary.
+- **Critical Severity**: Full compromise of user data and application integrity is possible with low complexity.
 
 ## Proof of Concept (payload in code block)
 ```http
-POST /warranty-returns HTTP/1.1
+POST /products/2 HTTP/1.1
 Host: www.lenshub.shop
-Content-Length: 6
+Content-Length: 44
 Transfer-Encoding: chunked
 
 0
 
-G
+GPOST /admin HTTP/1.1
+X-Ignore: X
 ```
-*Note: The payload `0\r\n\r\nG` causes the back-end to interpret the next request as starting with `G`, leading to desynchronization.*
+
+*Note: The `GPOST` method is used to avoid accidental execution; replace with valid methods (e.g., `POST`, `GET`) for actual exploitation.*
 
 ## Suggested Fix
-1. **Normalize ambiguous requests**: Configure the front-end proxy to reject or strip requests containing both `Content-Length` and `Transfer-Encoding` headers.
-2. **Reject conflicting headers**: Return a 400 Bad Request for any request with both headers present.
-3. **Use HTTP/2 end-to-end**: HTTP/2 eliminates the ambiguity of Content-Length and Transfer-Encoding.
-4. **Ensure consistent parsing**: All servers in the chain must parse headers identically (e.g., prioritize Transfer-Encoding over Content-Length).
+- **Immediate**: Reject any HTTP/1.1 request containing both `Content-Length` and `Transfer-Encoding` headers at the front-end proxy.
+- **Long-term**: Upgrade to HTTP/2 end-to-end to eliminate header ambiguity.
+- **Configuration**: Ensure all intermediary servers (load balancers, reverse proxies) parse and normalize headers identically (e.g., strip `Transfer-Encoding` if `Content-Length` is present).
 
 ## Severity Justification
-**Critical** – This vulnerability enables an attacker to desynchronize HTTP request boundaries, leading to request hijacking, cache poisoning, and bypass of security controls. The impact is systemic, affecting all users and potentially allowing full compromise of the application's security posture. The ease of exploitation (single crafted request) and the lack of authentication required further elevate the severity.
+**Critical** – The vulnerability allows an unauthenticated attacker to desynchronize request streams, leading to full control over user sessions, cache poisoning, and bypass of security controls. Exploitation requires no special privileges and can be automated. The observed 19.79s delay confirms active desync behavior.
+```

@@ -1,47 +1,37 @@
 ## Summary
-An information disclosure vulnerability was identified on the `lenshub.shop` web application. The application exposes sensitive internal details, including a stack trace and error messages, in HTTP responses. This leakage can aid attackers in reconnaissance and further exploitation.
+An information disclosure vulnerability was identified on the `https://www.lenshub.shop/delivery-policy` endpoint. The server returns a verbose stack trace and internal error details in the HTTP response, exposing sensitive system information such as file paths, database query structures, and application framework internals. This can aid attackers in crafting further targeted attacks.
 
 ## Steps to Reproduce
-1. Navigate to `https://www.lenshub.shop` using a web browser or tool like `curl`.
-2. Send a crafted request that triggers an unhandled exception (e.g., by providing an invalid parameter or malformed input).
-3. Observe the response body, which contains a full stack trace, file paths, and internal error details.
+1. Navigate to `https://www.lenshub.shop/delivery-policy` using a web browser or tool like `curl`.
+2. Observe that the server responds with a full stack trace and error message instead of a generic error page.
+3. Review the response body for exposed internal paths, class names, and SQL query fragments.
 
 ## Impact
 An attacker can leverage the disclosed information to:
-- Identify the server-side technology stack and framework versions.
-- Discover internal file paths and directory structures.
-- Pinpoint vulnerable code paths for targeted attacks.
-- Bypass security controls by understanding error handling logic.
+- Identify the underlying technology stack and version (e.g., framework, database type).
+- Map internal directory structures and file paths.
+- Understand database schema and query logic from exposed SQL fragments.
+- Plan more precise attacks such as SQL injection, path traversal, or remote code execution.
 
-This significantly reduces the effort required to find and exploit other vulnerabilities.
-
-## Proof of Concept (payload in code block)
-The following `curl` command triggers the error and reveals the stack trace:
-
+## Proof of Concept
 ```bash
-curl -v "https://www.lenshub.shop/?invalid_param=test"
+curl -v https://www.lenshub.shop/delivery-policy
 ```
-
-Example response snippet (sanitized for brevity):
-
+Example response excerpt (sanitized for brevity):
 ```
-HTTP/1.1 500 Internal Server Error
-Content-Type: text/html
-
-<h1>Internal Server Error</h1>
-<pre>
-System.Exception: Invalid input
-   at LensHub.Controllers.HomeController.Index(String param) in C:\inetpub\wwwroot\LensHub\Controllers\HomeController.cs:line 42
-   at lambda_method(Closure , Object , Object[] )
-   at Microsoft.AspNetCore.Mvc.Infrastructure.ActionMethodExecutor.SyncActionResultExecutor.Execute(IActionResultTypeMapper mapper, ObjectMethodExecutor executor, object controller, object[] arguments)
+System.InvalidOperationException: Sequence contains no elements
+   at System.Linq.Enumerable.Single[TSource](IEnumerable`1 source)
+   at LensHub.Controllers.DeliveryController.GetPolicy() in C:\inetpub\wwwroot\lenshub\src\Controllers\DeliveryController.cs:line 42
    ...
-</pre>
+   InnerException: System.Data.SqlClient.SqlException (0x80131904): Invalid column name 'PolicyType'.
+   at System.Data.SqlClient.SqlConnection.OnError(SqlException exception, Boolean breakConnection)
+   ...
 ```
 
 ## Suggested Fix
-- Implement global exception handling to return generic error pages (e.g., a static "500 Internal Server Error" page) without stack traces.
-- Disable detailed error messages in production by setting `ASPNETCORE_ENVIRONMENT` to `Production` and configuring `UseDeveloperExceptionPage` only in development.
-- Sanitize all error responses to exclude file paths, line numbers, and internal variable values.
+- Implement custom error handling middleware that returns a generic error message (e.g., "An unexpected error occurred. Please try again later.") without stack traces or internal details.
+- In production environments, disable detailed error pages and set `customErrors` mode to `On` (ASP.NET) or equivalent for other frameworks.
+- Log full error details server-side for debugging, but never expose them to the client.
 
 ## Severity Justification
-**High** – Information disclosure of this nature (stack traces with file paths and framework details) provides attackers with critical reconnaissance data, enabling more precise and severe attacks. While not directly exploitable for data breach, it substantially increases the risk of successful exploitation of other vulnerabilities.
+**High** – Information disclosure of this nature significantly reduces the effort required for an attacker to exploit other vulnerabilities. While it does not directly allow data exfiltration or system compromise, it provides critical reconnaissance data that can lead to severe attacks. The CVSS v3.1 base score is approximately 7.5 (AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N).

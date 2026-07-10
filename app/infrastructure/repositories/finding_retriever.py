@@ -10,14 +10,17 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import TYPE_CHECKING
 
 from sqlalchemy import or_, select
 
 from app.infrastructure.databases.engine import AsyncSessionLocal
 from app.application.dto.findings import SimilarFindingDTO
 from app.domain.entities.finding import Finding
-from app.domain.repositories.finding_repository import FindingRepository, FindingRetriever
 from app.application.ports.ports import EmbeddingGateway
+
+if TYPE_CHECKING:
+    from app.infrastructure.repositories.finding_repository import SqlAlchemyFindingRepository
 
 logger = logging.getLogger(__name__)
 
@@ -107,8 +110,8 @@ def finding_embedding_text(finding: Finding) -> str:
     return "\n".join(parts)
 
 
-class LexicalFindingRetriever(FindingRetriever):
-    def __init__(self, repo: FindingRepository) -> None:
+class LexicalFindingRetriever:
+    def __init__(self, repo: SqlAlchemyFindingRepository) -> None:
         self._repo = repo
 
     async def find_similar(self, finding: Finding, k: int = 5) -> list[SimilarFindingDTO]:
@@ -146,7 +149,7 @@ def _has_resolution_signal():
     )
 
 
-class PgVectorFindingRetriever(FindingRetriever):
+class PgVectorFindingRetriever:
     """Embedding-based RAG retriever backed by pgvector (cosine distance).
 
     The query finding is embedded (its stored embedding if present, otherwise on the
@@ -155,7 +158,7 @@ class PgVectorFindingRetriever(FindingRetriever):
     the query cannot be embedded, so retrieval always returns best-effort context.
     """
 
-    def __init__(self, embeddings: EmbeddingGateway, fallback: FindingRetriever) -> None:
+    def __init__(self, embeddings: EmbeddingGateway, fallback: LexicalFindingRetriever) -> None:
         self._embeddings = embeddings
         self._fallback = fallback
 

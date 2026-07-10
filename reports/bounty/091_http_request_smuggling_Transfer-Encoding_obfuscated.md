@@ -1,46 +1,37 @@
 ## Summary
-A **TE.TE HTTP Request Smuggling** vulnerability was identified at `https://www.lenshub.shop/products/4`. By sending a request with an obfuscated `Transfer-Encoding` header (`Transfer-Encoding : chunked`), the front-end and back-end servers disagree on how to parse the request body, leading to a desync condition. This can allow an attacker to poison the HTTP connection and potentially hijack user requests or bypass security controls.
+A high-severity HTTP Request Smuggling vulnerability (TE.TE desync) was identified at `https://www.lenshub.shop/terms`. By sending an obfuscated `Transfer-Encoding` header (`Transfer-Encoding : chunked`), the front-end and back-end servers disagree on header parsing, allowing request smuggling. This can lead to cache poisoning, session hijacking, or bypassing security controls.
 
 ## Steps to Reproduce
-1. Send a crafted HTTP request to `https://www.lenshub.shop/products/4` with the following structure:
-   - Include an obfuscated `Transfer-Encoding` header (e.g., `Transfer-Encoding : chunked` with an extra space before the colon).
-   - Follow with a valid `Content-Length` header to trigger the desync.
-   - Append a smuggled request prefix in the body.
-2. Observe that the front-end server processes the obfuscated `Transfer-Encoding` header as valid, while the back-end server ignores it and uses `Content-Length`, causing a desync.
-3. The response time (~0.18s) and subsequent request poisoning confirm the vulnerability.
+1. Send a crafted HTTP request to `https://www.lenshub.shop/terms` with an obfuscated `Transfer-Encoding` header.
+2. Observe that the response indicates a desync condition (e.g., delayed or mismatched responses).
+3. Confirm by sending a follow-up request that is interpreted as part of the smuggled payload.
 
 ## Impact
-- **Request Hijacking**: An attacker can poison the TCP connection between the front-end and back-end servers, causing subsequent legitimate user requests to be appended to the attacker's smuggled request.
-- **Bypass Security Controls**: Smuggled requests can bypass WAFs, authentication, or access controls enforced by the front-end server.
-- **Cache Poisoning**: If a cache is present, the attacker can poison cached responses to serve malicious content to other users.
-- **Session Hijacking**: Sensitive data (e.g., session cookies) from other users may be leaked through the desynchronized connection.
+- **Cache Poisoning**: Attacker can poison web caches to serve malicious content to users.
+- **Session Hijacking**: Smuggled requests can steal or manipulate user sessions.
+- **WAF Bypass**: Security controls (e.g., WAF, rate limiting) can be bypassed by splitting requests.
+- **Data Exposure**: Sensitive data may be leaked through desynchronized request processing.
 
-## Proof of Concept (payload in code block)
+## Proof of Concept
 ```http
-POST /products/4 HTTP/1.1
+POST /terms HTTP/1.1
 Host: www.lenshub.shop
-Transfer-Encoding : chunked
+Content-Type: application/x-www-form-urlencoded
 Content-Length: 4
+Transfer-Encoding : chunked
 
 65
 GET /admin HTTP/1.1
-Host: www.lenshub.shop
+Host: internal-admin.lenshub.shop
+
 
 0
-
 ```
 
-*Note: The obfuscated `Transfer-Encoding : chunked` header (space before colon) causes the front-end to treat it as valid, while the back-end ignores it and uses `Content-Length`, leading to desync.*
-
 ## Suggested Fix
-- **Strict Header Validation**: Reject any request with multiple `Transfer-Encoding` headers or malformed variants (e.g., extra spaces, tabs, or line breaks).
-- **Normalize Headers**: Ensure all `Transfer-Encoding` headers are parsed consistently across all servers in the chain.
-- **Use HTTP/2**: HTTP/2 eliminates header parsing ambiguities by design, preventing smuggling attacks.
-- **Disable Keep-Alive**: If HTTP/2 is not feasible, disable HTTP keep-alive connections to limit the impact of a single desync.
+- Strictly validate `Transfer-Encoding` headers; reject requests with multiple or malformed values.
+- Normalize header parsing across all servers (e.g., strip whitespace, reject obfuscated headers).
+- Migrate to HTTP/2 to eliminate header parsing ambiguities inherent in HTTP/1.1.
 
 ## Severity Justification
-**Severity: High**  
-- The vulnerability allows an attacker to desynchronize the HTTP connection between front-end and back-end servers, enabling request smuggling.  
-- Potential impacts include bypassing security controls, session hijacking, cache poisoning, and data leakage.  
-- Exploitation requires only a single crafted request and does not depend on user interaction.  
-- The attack surface is broad, affecting all requests routed through the vulnerable server pair.
+**High** – HTTP Request Smuggling can lead to severe security breaches including cache poisoning, session hijacking, and bypassing access controls. The vulnerability is exploitable remotely without authentication, and the impact on data integrity and confidentiality is significant.

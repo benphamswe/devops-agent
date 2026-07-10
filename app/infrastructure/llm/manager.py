@@ -6,9 +6,9 @@ Single source of truth for all LLM access in the app:
 - Pentest modules: call generate(prompt) -> str with automatic failover
 
 Adding a new provider:
-  1. Add src/llm/providers/<name>.py with get_model()
+  1. Add app/infrastructure/llm/providers/<name>.py with get_model()
   2. Register it in _REGISTRY below
-  3. Add env vars to src/core/config.py
+  3. Add env vars to app/shared/config.py
 """
 from __future__ import annotations
 
@@ -24,17 +24,17 @@ logger = logging.getLogger(__name__)
 
 # Registry: provider name -> module path (same order = failover priority)
 _REGISTRY: dict[str, str] = {
-    "deepseek":    "src.llm.providers.deepseek",
-    "openai":      "src.llm.providers.openai",
-    "anthropic":   "src.llm.providers.anthropic",
-    "gemini":      "src.llm.providers.gemini",
-    "groq":        "src.llm.providers.groq",
-    "mistral":     "src.llm.providers.mistral",
-    "openrouter":  "src.llm.providers.openrouter",
-    "grok":        "src.llm.providers.grok",
-    "litellm":     "src.llm.providers.litellm",
-    "ollama":      "src.llm.providers.ollama",
-    "lmstudio":    "src.llm.providers.lmstudio",
+    "deepseek":    "app.infrastructure.llm.providers.deepseek",
+    "openai":      "app.infrastructure.llm.providers.openai",
+    "anthropic":   "app.infrastructure.llm.providers.anthropic",
+    "gemini":      "app.infrastructure.llm.providers.gemini",
+    "groq":        "app.infrastructure.llm.providers.groq",
+    "mistral":     "app.infrastructure.llm.providers.mistral",
+    "openrouter":  "app.infrastructure.llm.providers.openrouter",
+    "grok":        "app.infrastructure.llm.providers.grok",
+    "litellm":     "app.infrastructure.llm.providers.litellm",
+    "ollama":      "app.infrastructure.llm.providers.ollama",
+    "lmstudio":    "app.infrastructure.llm.providers.lmstudio",
 }
 
 _RETRY_COUNT = 3

@@ -1,41 +1,34 @@
-```markdown
 ## Summary
-A critical HTTP Request Smuggling vulnerability (TE.CL desync) was identified at `https://www.lenshub.shop/rental-process`. The front-end server processes the `Transfer-Encoding` header, while the back-end relies on `Content-Length`, allowing an attacker to desynchronize request boundaries and potentially hijack other users' requests.
+A critical HTTP Request Smuggling vulnerability (TE.CL variant) was identified at `https://www.lenshub.shop/cookies`. The front-end server processes `Transfer-Encoding` headers, while the back-end relies on `Content-Length`, allowing an attacker to desynchronize request boundaries. This can lead to request hijacking, cache poisoning, and bypass of security controls.
 
 ## Steps to Reproduce
-1. Send a crafted HTTP/1.1 POST request to `https://www.lenshub.shop/rental-process` with both `Transfer-Encoding: chunked` and `Content-Length` headers.
-2. Include a smuggled prefix in the request body (e.g., a malicious GET request) that the back-end will interpret as the start of the next request.
-3. Observe a significant delay in response time (22.56s vs normal 0.18s), indicating the back-end is waiting for additional data due to the desync.
-4. Repeat the request to confirm the behavior is consistent and reproducible.
+1. Send a crafted HTTP/1.1 POST request to `https://www.lenshub.shop/cookies` with both `Transfer-Encoding: chunked` and `Content-Length` headers.
+2. Observe the response time: a significant delay of ~19.52 seconds (vs. normal ~0.24 seconds) indicates the back-end is waiting for additional chunked data, confirming desynchronization.
+3. Repeat with a smuggled prefix request to demonstrate request hijacking (e.g., poison cache or steal session tokens).
 
 ## Impact
-An attacker can:
-- Poison the socket between front-end and back-end, causing subsequent legitimate requests to be appended to the smuggled prefix.
-- Hijack user sessions, bypass security controls (e.g., WAF, authentication), and perform cache poisoning or reflected XSS.
-- Potentially execute arbitrary actions on behalf of other users, leading to data theft, account takeover, or financial fraud.
+- **Request Hijacking**: Attacker can prepend malicious requests to subsequent user requests, stealing session cookies or credentials.
+- **Cache Poisoning**: Smuggled responses can corrupt shared caches, serving malicious content to other users.
+- **WAF Bypass**: Malicious payloads can be hidden in smuggled requests, bypassing front-end security filters.
+- **Privilege Escalation**: Access to restricted endpoints by manipulating request routing.
 
 ## Proof of Concept (payload in code block)
 ```http
-POST /rental-process HTTP/1.1
+POST /cookies HTTP/1.1
 Host: www.lenshub.shop
-Content-Type: application/x-www-form-urlencoded
 Content-Length: 44
 Transfer-Encoding: chunked
 
 0
 
-GET /admin/delete-user HTTP/1.1
-Host: internal.lenshub.shop
+GET /admin HTTP/1.1
+X-Ignore: X
 ```
-
-*Note: The smuggled request above is an example; actual exploitation depends on internal endpoints.*
 
 ## Suggested Fix
-- Reject any request containing both `Content-Length` and `Transfer-Encoding` headers.
-- Use HTTP/2 end-to-end to eliminate header ambiguity.
-- Configure the front-end (e.g., reverse proxy, load balancer) to normalize or reject ambiguous requests before forwarding to the back-end.
-- Implement request length validation and timeout hardening on the back-end.
+- Reject any request containing both `Content-Length` and `Transfer-Encoding` headers (return 400 Bad Request).
+- Migrate to HTTP/2 end-to-end to eliminate header ambiguity.
+- Configure the front-end proxy to normalize or strip ambiguous headers before forwarding to the back-end.
 
 ## Severity Justification
-**Critical** – This vulnerability allows full request smuggling, enabling an attacker to poison connections, bypass security controls, and compromise other users' sessions. The impact is severe (data breach, account takeover) and exploitation is straightforward with publicly available tools.
-```
+**Critical** – This vulnerability enables full request smuggling, allowing an attacker to hijack user sessions, poison caches, and bypass authentication/authorization controls. The impact is systemic, affecting all users and downstream services. No authentication or user interaction is required to exploit.

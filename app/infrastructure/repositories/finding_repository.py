@@ -11,10 +11,9 @@ from sqlalchemy import or_, select
 
 from app.infrastructure.databases.engine import AsyncSessionLocal
 from app.domain.entities.finding import Finding
-from app.domain.repositories.finding_repository import FindingRepository
 
 
-class SqlAlchemyFindingRepository(FindingRepository):
+class SqlAlchemyFindingRepository:
     async def get(self, finding_id: int) -> Finding | None:
         async with AsyncSessionLocal() as db:
             f = await db.get(Finding, finding_id)

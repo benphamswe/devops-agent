@@ -1,20 +1,21 @@
 ## Summary
-A critical HTTP Request Smuggling vulnerability (CL.TE desync) was identified at `https://www.lenshub.shop/privacy`. The front-end server processes the `Content-Length` header, while the back-end server processes the `Transfer-Encoding: chunked` header. This discrepancy allows an attacker to inject a smuggled request prefix, leading to request hijacking, cache poisoning, and security bypass.
+A critical HTTP Request Smuggling vulnerability (CL.TE desync) was identified on `https://www.lenshub.shop/about`. The front-end server processes the `Content-Length` header, while the back-end processes `Transfer-Encoding: chunked`, enabling request desynchronization. This can be exploited to poison caches, hijack user requests, or bypass security controls.
 
 ## Steps to Reproduce
-1. Send a crafted HTTP/1.1 POST request to `https://www.lenshub.shop/privacy` containing both `Content-Length` and `Transfer-Encoding: chunked` headers.
-2. The front-end uses `Content-Length` to determine the request body length, forwarding the entire payload to the back-end.
-3. The back-end interprets the `Transfer-Encoding: chunked` header, processing the body as chunked data. The smuggled prefix (e.g., `0\r\n\r\nG`) is treated as the start of the next request.
-4. Observe a significant response delay (~20.20s vs normal 0.18s) due to the back-end waiting for additional chunked data, confirming desynchronization.
+1. Send a crafted HTTP/1.1 POST request to `https://www.lenshub.shop/about` with both `Content-Length` and `Transfer-Encoding: chunked` headers.
+2. The payload includes a smuggled prefix request body that will be interpreted by the back-end as the start of the next request.
+3. Observe a significant delay (19.59s vs normal 0.58s) due to the back-end waiting for chunked data, confirming desync.
+4. Repeat with a follow-up request to demonstrate request hijacking or cache poisoning.
 
 ## Impact
-- **Request Hijacking**: An attacker can prepend malicious requests to subsequent user requests, stealing session tokens or credentials.
-- **Cache Poisoning**: Smuggled responses can poison the cache, serving malicious content to other users.
-- **Security Bypass**: WAF rules, authentication, and rate limiting can be bypassed by splitting requests across the front-end/back-end boundary.
+- **Request Hijacking**: Attacker can prepend arbitrary requests to subsequent user requests, stealing session tokens or credentials.
+- **Cache Poisoning**: Malicious responses can be cached and served to other users.
+- **Security Bypass**: WAF or authentication checks can be bypassed by smuggling requests past the front-end.
+- **Data Exposure**: Sensitive data from other users' requests may be leaked in error responses.
 
-## Proof of Concept (payload in code block)
+## Proof of Concept
 ```http
-POST /privacy HTTP/1.1
+POST /about HTTP/1.1
 Host: www.lenshub.shop
 Content-Length: 6
 Transfer-Encoding: chunked
@@ -24,11 +25,13 @@ Transfer-Encoding: chunked
 G
 ```
 
+The front-end forwards the entire body (6 bytes: `0\r\n\r\nG`) based on `Content-Length`. The back-end reads the chunked body (`0\r\n\r\n`) and treats `G` as the start of the next request, causing desync.
+
 ## Suggested Fix
-- **Reject ambiguous requests**: Configure the front-end proxy to reject any request containing both `Content-Length` and `Transfer-Encoding` headers.
-- **Normalize parsing**: Ensure all servers in the chain use identical request parsing logic (e.g., prefer `Transfer-Encoding` over `Content-Length`).
-- **Upgrade to HTTP/2**: Use HTTP/2 end-to-end, which eliminates header-based smuggling vectors.
-- **Validate chunked encoding**: If chunked encoding is required, enforce strict validation of chunk sizes and termination sequences.
+- Reject any request containing both `Content-Length` and `Transfer-Encoding` headers at the front-end proxy.
+- Normalize ambiguous requests by stripping or ignoring one header consistently across all servers.
+- Migrate to HTTP/2 end-to-end to eliminate header ambiguity.
+- Ensure all intermediary servers parse HTTP headers identically (e.g., using a single HTTP parser library).
 
 ## Severity Justification
-**Critical** – HTTP Request Smuggling enables full request hijacking and cache poisoning, potentially compromising all users of the application. The CL.TE variant is particularly dangerous as it allows arbitrary request injection without authentication, leading to data theft, session takeover, and widespread content manipulation.
+**Critical** – This vulnerability allows an attacker to fully compromise the integrity of HTTP request processing, leading to session theft, cache poisoning, and bypass of security controls. The attack requires no authentication and can be executed remotely with a single crafted request.

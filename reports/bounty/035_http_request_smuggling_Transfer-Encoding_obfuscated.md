@@ -1,39 +1,39 @@
 ## Summary
-A TE.TE HTTP Request Smuggling vulnerability was identified at `https://www.lenshub.shop/cookies`. By sending a request with an obfuscated `Transfer-Encoding` header (`Transfer-Encoding : chunked`), the front-end and back-end servers disagree on which header to process, enabling request desynchronization. This can lead to cache poisoning, session hijacking, or bypassing security controls.
+A high-severity HTTP Request Smuggling vulnerability (TE.TE desync) was identified at `https://www.lenshub.shop/warranty-returns`. By obfuscating the `Transfer-Encoding` header (e.g., appending a space before the colon), the front-end and back-end servers disagree on header parsing, allowing request smuggling. This can lead to cache poisoning, session hijacking, or bypassing security controls.
 
 ## Steps to Reproduce
-1. Send a crafted HTTP request to `https://www.lenshub.shop/cookies` with an obfuscated `Transfer-Encoding` header.
-2. Observe that the server processes the request as chunked, while a second `Transfer-Encoding` header (or lack thereof) is ignored by one server.
-3. Inject a malicious prefix request body to poison the next connection’s request.
+1. Send a crafted HTTP request to the target endpoint with an obfuscated `Transfer-Encoding` header.
+2. Observe the response timing and behavior indicating a desync (e.g., response time difference of -0.46s).
+3. Confirm the desync by sending a follow-up request that is processed as part of the smuggled request.
 
 ## Impact
-- **Cache poisoning**: Attacker can poison web caches to serve malicious content to other users.
-- **Session hijacking**: Smuggled requests can steal or manipulate session tokens.
-- **Security control bypass**: WAF, rate limiting, or authentication checks can be bypassed by splitting requests across connections.
+- **Cache Poisoning**: Attacker can poison reverse proxy caches to serve malicious content to other users.
+- **Session Hijacking**: Smuggled requests can steal or manipulate user sessions.
+- **Security Bypass**: WAF or access controls may be bypassed by splitting requests across server boundaries.
+- **Data Exposure**: Sensitive data from other users’ requests may be leaked.
 
 ## Proof of Concept (payload in code block)
 ```http
-POST /cookies HTTP/1.1
+POST /warranty-returns HTTP/1.1
 Host: www.lenshub.shop
 Content-Type: application/x-www-form-urlencoded
 Content-Length: 4
 Transfer-Encoding : chunked
 
-65
-POST /admin HTTP/1.1
-Host: www.lenshub.shop
-Content-Length: 15
+1a
+GET /admin HTTP/1.1
+Host: internal.lenshub.shop
 
-x=1
 0
 
 ```
-*Note: The obfuscated `Transfer-Encoding` header (space before colon) causes parsing discrepancies.*
+*Note: The obfuscated header `Transfer-Encoding : chunked` (space before colon) causes the front-end to ignore it, while the back-end processes it as chunked, enabling the desync.*
 
 ## Suggested Fix
-- Reject any request with multiple or malformed `Transfer-Encoding` headers.
-- Normalize header parsing across front-end and back-end servers (e.g., strip whitespace, reject obfuscated values).
-- Migrate to HTTP/2 to eliminate header parsing ambiguities.
+- **Strict Header Validation**: Reject any request with multiple or malformed `Transfer-Encoding` headers.
+- **Normalize Headers**: Strip whitespace and validate header names before processing.
+- **Use HTTP/2**: HTTP/2 eliminates ambiguous header parsing by design.
+- **Consistent Server Configuration**: Ensure front-end and back-end servers agree on header handling (e.g., use the same web server or proxy).
 
 ## Severity Justification
-**High** – HTTP Request Smuggling can lead to severe consequences including cache poisoning, session hijacking, and bypassing security controls. The attack is remotely exploitable without authentication and can affect multiple users.
+**High** – HTTP Request Smuggling can lead to severe security breaches, including cache poisoning, session hijacking, and bypassing authentication/WAF. The TE.TE variant is particularly dangerous due to obfuscation techniques that evade simple filters. Immediate remediation is recommended.

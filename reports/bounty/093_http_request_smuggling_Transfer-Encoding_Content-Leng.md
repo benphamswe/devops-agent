@@ -1,36 +1,37 @@
-```markdown
 ## Summary
-A critical HTTP Request Smuggling vulnerability (TE.CL desync) was identified at `https://www.lenshub.shop/warranty-returns`. The front-end server processes the `Transfer-Encoding` header, while the back-end server relies on `Content-Length`, allowing an attacker to desynchronize request boundaries and potentially hijack user requests or poison caches.
+A critical HTTP Request Smuggling vulnerability (TE.CL variant) was identified at `https://www.lenshub.shop/products/2`. The front-end server processes the `Transfer-Encoding` header, while the back-end server uses `Content-Length`, allowing an attacker to desynchronize requests and potentially hijack other users' requests or poison caches.
 
 ## Steps to Reproduce
-1. Send a crafted HTTP/1.1 POST request to `https://www.lenshub.shop/warranty-returns` with both `Transfer-Encoding: chunked` and `Content-Length` headers, where the `Transfer-Encoding` body is malformed to cause a delay.
-2. Observe the response time: normal requests take ~0.20s, while the smuggled request takes ~20.19s, confirming desync.
-3. The payload below demonstrates the TE.CL vector.
+1. Send a crafted HTTP/1.1 POST request to `https://www.lenshub.shop/products/2` with both `Transfer-Encoding: chunked` and `Content-Length` headers.
+2. Include a smuggled prefix request body after the chunked encoding terminator.
+3. Observe a significant delay (~20.26s) compared to normal responses (~0.50s), indicating the back-end is waiting for additional data due to the `Content-Length` mismatch.
+4. Repeat to confirm desynchronization consistency.
 
 ## Impact
-- **Request hijacking**: An attacker can prepend malicious requests to subsequent user requests, stealing session tokens or credentials.
-- **Cache poisoning**: Responses may be cached under wrong URLs, serving malicious content to other users.
-- **Account takeover**: Combined with other vulnerabilities, this can lead to full account compromise.
+- **Request Hijacking**: An attacker can prepend malicious requests to subsequent victim requests, potentially stealing session tokens, CSRF tokens, or performing actions on behalf of users.
+- **Cache Poisoning**: Smuggled responses can poison intermediate caches, serving malicious content to other users.
+- **Bypass Security Controls**: WAF rules or access controls may be bypassed by splitting requests across multiple HTTP messages.
 
-## Proof of Concept (payload in code block)
+## Proof of Concept
 ```http
-POST /warranty-returns HTTP/1.1
+POST /products/2 HTTP/1.1
 Host: www.lenshub.shop
-Content-Length: 4
+Content-Type: application/x-www-form-urlencoded
+Content-Length: 44
 Transfer-Encoding: chunked
 
-1a
+0
+
 GET /admin HTTP/1.1
-Host: attacker.com
 X-Ignore: X
 ```
-*Note: The above payload causes the front-end to process the chunked body, while the back-end reads only the first 4 bytes (`1a\r\n`), leaving the rest as a new request.*
+
+*Note: The smuggled prefix (`GET /admin`) is processed by the back-end as a separate request, while the front-end sees only the original POST.*
 
 ## Suggested Fix
-- Reject any request containing both `Content-Length` and `Transfer-Encoding` headers.
-- Use HTTP/2 end-to-end to eliminate header ambiguity.
-- Configure the front-end to normalize or reject ambiguous requests before forwarding to the back-end.
+- **Reject ambiguous requests**: Configure the front-end server to reject any request containing both `Content-Length` and `Transfer-Encoding` headers.
+- **Use HTTP/2 end-to-end**: HTTP/2 eliminates header ambiguity and prevents smuggling.
+- **Normalize headers**: If HTTP/1.1 must be used, ensure the front-end normalizes or strips conflicting headers before forwarding to the back-end.
 
 ## Severity Justification
-**Critical** – This vulnerability allows an unauthenticated attacker to desynchronize request streams, leading to potential session hijacking, cache poisoning, and data theft. The CVSS score is not applicable due to the nature of the attack, but the impact aligns with CVSS 9.0+ (AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N).
-```
+**Critical** – This vulnerability allows an unauthenticated attacker to desynchronize request streams, leading to session hijacking, cache poisoning, and potential account takeover. The attack requires no special privileges and can be executed remotely with a single crafted request.

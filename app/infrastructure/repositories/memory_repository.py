@@ -10,10 +10,9 @@ from sqlalchemy import select
 
 from app.infrastructure.databases.engine import AsyncSessionLocal
 from app.domain.entities.agent_memory import AgentMemory
-from app.domain.repositories.memory_repository import AgentMemoryStore
 
 
-class SqlAlchemyMemoryRepository(AgentMemoryStore):
+class SqlAlchemyMemoryRepository:
     async def save(self, key: str, value: str, user_id: str, thread_id: str) -> None:
         """Insert a new episodic memory row."""
         async with AsyncSessionLocal() as db:

@@ -102,8 +102,11 @@ class Settings(BaseSettings):
     # Comma-separated list of allowed target domains (e.g. "example.com,staging.example.com").
     # Empty string = no restriction (dev mode only — always set this in production).
     pentest_allowed_scopes: list[str] = []
-    # Maximum wall-clock time (seconds) for a single pentest scan before it is killed.
-    pentest_scan_timeout: int = 600
+    # Maximum wall-clock time (seconds) per scan mode.
+    # full scans cover 30+ checks across many URLs — budget 30 min.
+    pentest_scan_timeout_quick: int = 300
+    pentest_scan_timeout_standard: int = 900
+    pentest_scan_timeout_full: int = 1800
     # Directory where HTML reports are saved (one file per scan_id).
     pentest_reports_dir: str = "pentest_reports"
 

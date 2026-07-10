@@ -1,37 +1,36 @@
+```markdown
 ## Summary
-A critical HTTP Request Smuggling vulnerability (TE.CL desync) was identified at `https://www.lenshub.shop/privacy`. The front-end server processes the `Transfer-Encoding` header, while the back-end relies on `Content-Length`, allowing an attacker to desynchronize request boundaries. This can lead to request hijacking, cache poisoning, and bypass of security controls.
+An HTTP Request Smuggling vulnerability of type TE.CL was identified at `https://www.lenshub.shop/about`. The front-end server processes the `Transfer-Encoding` header, while the back-end server relies on `Content-Length`. This discrepancy allows an attacker to desynchronize request boundaries, potentially leading to request hijacking, cache poisoning, or bypassing security controls.
 
 ## Steps to Reproduce
-1. Send a crafted HTTP/1.1 POST request to `https://www.lenshub.shop/privacy` with both `Transfer-Encoding: chunked` and `Content-Length` headers.
-2. Include a smuggled prefix request body after the chunked encoding termination.
-3. Observe a significant delay (~22.53s) compared to normal responses (~0.19s), indicating desync behavior.
-4. Repeat to confirm consistency.
+1. Send a crafted HTTP request to the target endpoint with both `Transfer-Encoding` and `Content-Length` headers, where the `Transfer-Encoding` header is set to `chunked` and the body contains a smuggled prefix.
+2. Observe the response time: a significant delay (20.27s vs normal 0.26s) indicates desynchronization.
+3. Confirm the vulnerability by sending a follow-up request that triggers the smuggled prefix, resulting in an unexpected response or error.
 
 ## Impact
-- **Request Hijacking**: Attacker can prepend malicious requests to subsequent victim requests, stealing session tokens or credentials.
-- **Cache Poisoning**: Smuggled responses can poison reverse proxies, serving malicious content to other users.
-- **WAF Bypass**: Attack payloads hidden in smuggled requests may evade security filters.
-- **Privilege Escalation**: Exploitation could lead to unauthorized access to sensitive endpoints.
+- **Request Hijacking**: An attacker can poison the connection pool, causing subsequent legitimate requests to be processed as part of the smuggled request.
+- **Cache Poisoning**: Malicious responses can be cached and served to other users.
+- **Security Bypass**: WAF or authentication checks can be bypassed by splitting requests.
+- **Data Exposure**: Sensitive data from other users' requests may be leaked.
 
-## Proof of Concept (payload in code block)
+## Proof of Concept
 ```http
-POST /privacy HTTP/1.1
+POST /about HTTP/1.1
 Host: www.lenshub.shop
-Content-Length: 4
+Content-Length: 44
 Transfer-Encoding: chunked
 
-1a
-GET /admin HTTP/1.1
-Host: internal.lenshub.shop
-X-Ignore: X
-
 0
+
+GET /admin HTTP/1.1
+X-Ignore: X
 ```
 
 ## Suggested Fix
 - Reject any request containing both `Content-Length` and `Transfer-Encoding` headers.
 - Migrate to HTTP/2 end-to-end to eliminate header ambiguity.
-- Configure the front-end server to normalize or strip conflicting headers before forwarding to the back-end.
+- Configure the front-end server to normalize or reject ambiguous requests before forwarding to the back-end.
 
 ## Severity Justification
-**Critical** – This vulnerability allows an attacker to fully desynchronize request processing between front-end and back-end servers, enabling request smuggling attacks that can compromise all users and internal systems. The ease of exploitation and potential for widespread impact (data theft, cache poisoning, account takeover) warrant the highest severity.
+**Critical** – This vulnerability allows an attacker to fully desynchronize HTTP request processing, leading to potential compromise of all users' requests and responses. The impact includes cache poisoning, session hijacking, and bypassing security controls, with a low barrier to exploitation.
+```
