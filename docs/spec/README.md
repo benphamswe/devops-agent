@@ -73,6 +73,6 @@ See [ADR-0002](../adr/0002-finding-schema-extension.md). Migration `0003`.
   retrieval + code-context tools.
 - **RemediationAgent** gains `tool_verify_fix`.
 - **AnalysisAgent** gains `tool_find_similar_findings` and `tool_correlate_findings`.
-- Router gains triage keywords (`triage`, `phân loại`, `dương tính giả`, `thẩm định`, ...).
+- Router gains triage keywords (`triage`, `classify`, `false positive`, `assess`, and Vietnamese equivalents).
 
 See each feature spec for tool contracts and acceptance criteria.

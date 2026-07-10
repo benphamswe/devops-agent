@@ -1,7 +1,7 @@
 """Unit tests for the cross-finding correlation pure helpers + grouping flow."""
 import pytest
 
-from src.usecases.correlation import (
+from app.application.use_cases.correlation import (
     CorrelateFindingsUseCase,
     correlation_key,
     rule_family,

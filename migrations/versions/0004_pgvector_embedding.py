@@ -16,7 +16,7 @@ from typing import Sequence, Union
 
 from alembic import op
 
-from src.core.config import settings
+from app.shared.config import settings
 
 revision: str = "0004"
 down_revision: Union[str, None] = "0003"

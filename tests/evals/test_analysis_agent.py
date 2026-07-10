@@ -234,7 +234,7 @@ async def test_analysis_agent_real_llm_list_findings() -> None:
 
     from langchain_core.messages import HumanMessage as LCHumanMessage
 
-    from src.agent.graph import analysis_subgraph
+    from app.infrastructure.graph.graph import analysis_subgraph
 
     mock_findings = [
         {"id": 1, "rule_id": "semgrep.sql-injection", "severity": "high", "status": "pending_review"}
@@ -261,7 +261,7 @@ async def test_analysis_agent_real_llm_get_stats() -> None:
 
     from langchain_core.messages import HumanMessage as LCHumanMessage
 
-    from src.agent.graph import analysis_subgraph
+    from app.infrastructure.graph.graph import analysis_subgraph
 
     mock_stats = {
         "total": 24,

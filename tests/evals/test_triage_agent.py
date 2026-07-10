@@ -239,7 +239,7 @@ async def test_triage_agent_real_llm_sql_injection() -> None:
     """Smoke test: real LLM should route sql-injection finding to true_positive."""
     from langchain_core.messages import HumanMessage as LCHumanMessage
 
-    from src.agent.graph import triage_subgraph
+    from app.infrastructure.graph.graph import triage_subgraph
 
     state = {"messages": [LCHumanMessage(content="phân loại finding #1")]}
     result = await triage_subgraph.ainvoke(state)

@@ -1,7 +1,7 @@
 """Unit tests for the fix-verification version comparison."""
 import pytest
 
-from src.usecases.verification import version_ge
+from app.application.use_cases.verification import version_ge
 
 
 @pytest.mark.parametrize(

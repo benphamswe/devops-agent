@@ -25,7 +25,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://t:t@localhost:5432/t
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from src.agent.graph import _classify_intent
+from app.infrastructure.graph.graph import _classify_intent
 
 
 # ---------------------------------------------------------------------------
