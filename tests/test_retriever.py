@@ -1,7 +1,7 @@
 """Unit tests for the lexical RAG retriever scoring + ranking."""
 import pytest
 
-from src.repositories.finding_retriever import (
+from app.infrastructure.repositories.finding_retriever import (
     LexicalFindingRetriever,
     _jaccard,
     _tokenize,

@@ -4,8 +4,9 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from src.core.config import settings
-from src.models.entities import Base  # noqa: F401 — registers all ORM models
+from app.shared.config import settings
+from app.domain.base import Base
+from app.domain.entities import Finding, PentestScan, AgentMemory  # noqa: F401  # noqa: F401 — registers all ORM models
 
 config = context.config
 if config.config_file_name:

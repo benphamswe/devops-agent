@@ -1,8 +1,8 @@
 """Unit tests for autonomous triage: verdict normalization + the execute flow."""
 import pytest
 
-from src.dto.code_context import CodeContextDTO
-from src.usecases.triage import TriageFindingUseCase
+from app.application.dto.code_context import CodeContextDTO
+from app.application.use_cases.triage import TriageFindingUseCase
 from tests.conftest import make_finding
 
 

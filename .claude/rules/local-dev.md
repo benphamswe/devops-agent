@@ -2,7 +2,7 @@
 
 ## Migrations
 ```fish
-# after editing src/models/entities.py
+# after editing app/domain/entities/entities.py
 alembic revision --autogenerate -m "describe change"
 alembic upgrade head
 ```
@@ -18,12 +18,12 @@ docker compose stop app migrate
 
 # DATABASE_URL MUST point at localhost — host "db" only resolves inside Docker
 env DATABASE_URL=postgresql+asyncpg://devsec:devsec@localhost:5432/devsec \
-  uvicorn src.main:app --reload --reload-dir src --port 8000
+  uvicorn app.main:app --reload --reload-dir app --port 8000
 ```
 
-- `--reload-dir src`: repo is on `/mnt/d` (Windows 9p mount, slow); bare `--reload` also
-  watches `.venv` → very slow start. Watch only `src`.
-- Startup runs `init_db()` **before** Slack (`src/main.py`); if DB connect fails, Slack
+- `--reload-dir app`: repo is on `/mnt/d` (Windows 9p mount, slow); bare `--reload` also
+  watches `.venv` → very slow start. Watch only `app`.
+- Startup runs `init_db()` **before** Slack (`app/main.py`); if DB connect fails, Slack
   never connects and the bot goes silent. Confirm log:
   `DevSec Agent started — Slack Socket Mode + GitHub Poller active`.
 

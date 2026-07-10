@@ -8,6 +8,6 @@ Visual architecture overview (HTML, dark/light theme): `docs/arch-overview.html`
 
 ## Rules
 
-@.claude/rules/clean-architecture.md
+@.claude/rules/ai-agent-architecture.md
 @.claude/rules/conventions.md
 @.claude/rules/local-dev.md

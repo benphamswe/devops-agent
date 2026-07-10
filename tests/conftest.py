@@ -22,6 +22,6 @@ def make_finding(**kwargs):
     Unset mapped columns read back as None on a transient instance, which is exactly
     what the pure scoring/grouping helpers expect.
     """
-    from src.models.entities import Finding
+    from app.domain.entities.finding import Finding
 
     return Finding(**kwargs)
