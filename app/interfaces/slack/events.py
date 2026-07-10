@@ -143,11 +143,20 @@ def register_events(app: AsyncApp):
                         logger.exception("Graph resume error")
                         reply = "❌ Agent gặp lỗi khi tiếp tục. Vui lòng thử lại."
                 else:
-                    # Graph is waiting for confirmation but user sent something else.
-                    # Re-show the pending confirmation prompt.
-                    logger.info("message not_confirmation user=%s thread=%s", user_id, thread_id)
-                    reply = (pending_interrupt_msg or "Xác nhận tiếp tục?") + \
-                            "\n_(Trả lời *ok* hoặc *xác nhận* để tiếp tục, hoặc bắt đầu câu hỏi mới.)_"
+                    # Graph is waiting for confirmation but user sent a new request.
+                    # Treat this as a cancellation: run the new message as a fresh
+                    # agent call (ainvoke with a new HumanMessage overwrites the
+                    # interrupted checkpoint for this thread).
+                    logger.info(
+                        "message cancel_interrupt user=%s thread=%s pending=%r",
+                        user_id, thread_id, pending_interrupt_msg[:60] if pending_interrupt_msg else "",
+                    )
+                    try:
+                        reply = await agent.run(text, user_id=user_id, thread_id=thread_id)
+                    except GraphInterrupt as exc:
+                        interrupt_val = exc.args[0][0].value if exc.args and exc.args[0] else {}
+                        reply = interrupt_val.get("message", "Xác nhận tiếp tục?") + \
+                                "\nNhập: ok  |  xác nhận  |  có  — để tiếp tục. Hoặc bắt đầu câu hỏi mới để hủy."
             else:
                 logger.info("message user=%s thread=%s text=%.120r", user_id, thread_id, text)
                 try:

@@ -60,10 +60,16 @@ _REMEDIATION_PROMPT = """Bạn là Remediation Agent — chuyên gia tạo GitHu
 
 Quy trình (CHỈ xử lý MỘT finding mỗi lượt):
 1. Gọi tool_get_finding(id) để lấy chi tiết
-2. (Tùy chọn) tool_search_web() TỐI ĐA 1 lần để xác minh phiên bản đã vá; không tra lặp lại
-3. Gọi tool_create_fix_pr(id) ĐÚNG MỘT LẦN — hệ thống sẽ tự hỏi user xác nhận trước khi thực thi
-4. DỪNG NGAY và trả lời user dựa trên kết quả:
+2. KIỂM TRA fix_status trong kết quả:
+   - fix_status = "pr_open"   → báo cho user PR hiện tại (fix_pr_url), hỏi có muốn tạo PR thứ hai không; DỪNG trừ khi user xác nhận rõ ràng
+   - fix_status = "pr_merged" → báo PR đã được merge, không cần tạo thêm; DỪNG
+   - fix_status = "pr_closed" → báo PR cũ đã bị đóng (không merge), hỏi user có muốn tạo PR mới không; CHỈ tiếp tục nếu user đồng ý
+   - fix_status = null / không có → tiếp tục các bước dưới
+3. (Tùy chọn) tool_search_web() TỐI ĐA 1 lần để xác minh phiên bản đã vá; không tra lặp lại
+4. Gọi tool_create_fix_pr(id) ĐÚNG MỘT LẦN — hệ thống sẽ tự hỏi user xác nhận trước khi thực thi
+5. DỪNG NGAY và trả lời user dựa trên kết quả:
    - ok=True  → báo PR URL + mô tả thay đổi
+   - ok=False, error="pr_already_exists" → báo đã có PR tại fix_pr_url, không cần tạo thêm
    - ok=False → báo lỗi (trường error) cho user; KHÔNG thử lại, KHÔNG đổi cách khác
 
 QUY TẮC BẮT BUỘC (chống lặp vô hạn):

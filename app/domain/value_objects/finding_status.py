@@ -10,6 +10,8 @@ class FindingStatus(StrEnum):
 
 class FixStatus(StrEnum):
     PR_OPEN = "pr_open"
+    PR_MERGED = "pr_merged"
+    PR_CLOSED = "pr_closed"
     VERIFIED_RESOLVED = "verified_resolved"
     STILL_PRESENT = "still_present"
     VERIFICATION_FAILED = "verification_failed"

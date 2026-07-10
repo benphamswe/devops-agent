@@ -53,6 +53,14 @@ class SqlAlchemyFindingRepository:
                 db.expunge(r)
             return rows
 
+    async def get_by_pr_url(self, pr_url: str) -> Finding | None:
+        async with AsyncSessionLocal() as db:
+            q = select(Finding).where(Finding.fix_pr_url == pr_url)
+            f = (await db.execute(q)).scalars().first()
+            if f is not None:
+                db.expunge(f)
+            return f
+
     async def update_fields(self, finding_id: int, **fields) -> None:
         async with AsyncSessionLocal() as db:
             f = await db.get(Finding, finding_id)

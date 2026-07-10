@@ -197,6 +197,18 @@ async def create_fix_pr(finding_id: int, requested_by: str = "agent") -> dict:
             logger.warning("create_fix_pr id=%d not found", finding_id)
             return {"ok": False, "error": "finding_not_found"}
 
+        if f.fix_status in ("pr_open", "pr_merged"):
+            logger.info(
+                "create_fix_pr id=%d blocked: fix_status=%r pr_url=%r",
+                finding_id, f.fix_status, f.fix_pr_url,
+            )
+            return {
+                "ok": False,
+                "error": "pr_already_exists",
+                "fix_status": f.fix_status,
+                "fix_pr_url": f.fix_pr_url,
+            }
+
     request_confirmation(
         "create_fix_pr",
         f"Tạo PR fix finding #{finding_id} — {f.rule_id} ({f.severity})",

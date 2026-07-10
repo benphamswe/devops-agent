@@ -32,6 +32,8 @@ class DevSecAgent:
         effective_thread = thread_id or f"dm:{user_id}"
         logger.info("run user=%s thread=%s text=%.120r", user_id, effective_thread, user_message)
 
+        config = RunnableConfig(configurable={"thread_id": effective_thread, "user_id": user_id})
+
         for attempt in range(_MAX_RETRIES):
             try:
                 result = await _graph_module.graph.ainvoke(
@@ -40,14 +42,26 @@ class DevSecAgent:
                         "user_id": user_id,
                         "next": "",
                     },
-                    config=RunnableConfig(configurable={"thread_id": effective_thread, "user_id": user_id}),
+                    config=config,
                 )
                 # Last AI message from the graph
                 ai_messages = [
                     m for m in result.get("messages", [])
                     if hasattr(m, "type") and m.type == "ai" and getattr(m, "content", "")
                 ]
-                return ai_messages[-1].content if ai_messages else "_(Agent không trả về kết quả)_"
+                if ai_messages:
+                    return ai_messages[-1].content
+
+                # ainvoke() returned normally but produced no AI text — check whether
+                # the graph is actually suspended at an interrupt() checkpoint.
+                # This happens when interrupt() fires inside a subgraph: the parent
+                # graph saves the checkpoint but does not re-raise GraphInterrupt.
+                snapshot = await _graph_module.graph.aget_state(config)
+                if snapshot.tasks:
+                    for task in snapshot.tasks:
+                        if task.interrupts:
+                            raise GraphInterrupt(task.interrupts)
+                return "_(Agent không trả về kết quả)_"
 
             except GraphInterrupt:
                 # Re-raise so the Slack handler can catch it, forward the

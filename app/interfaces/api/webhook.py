@@ -87,4 +87,21 @@ async def github_events(request: Request, x_hub_signature_256: str = Header(defa
         ))
         logger.info("Queued PR review for PR #%d in %s/%s (%s)", pr_number, owner, repo, action)
 
+    elif event_type == "pull_request" and action == "closed":
+        pr = payload.get("pull_request", {})
+        pr_url = pr.get("html_url", "")
+        merged = pr.get("merged", False)
+        new_fix_status = "pr_merged" if merged else "pr_closed"
+
+        if pr_url:
+            from app.infrastructure.repositories.finding_repository import SqlAlchemyFindingRepository
+            repo_obj = SqlAlchemyFindingRepository()
+            finding = await repo_obj.get_by_pr_url(pr_url)
+            if finding is not None:
+                await repo_obj.update_fields(finding.id, fix_status=new_fix_status)
+                logger.info(
+                    "Updated finding %d fix_status to %s (PR %s)",
+                    finding.id, new_fix_status, pr_url,
+                )
+
     return {"accepted": True, "event": event_type, "action": action}
