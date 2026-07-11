@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.domain.entities.cve_embedding import CveEmbedding
 from app.infrastructure.databases.engine import AsyncSessionLocal
@@ -66,7 +66,6 @@ class CveEmbeddingRepository:
         return results
 
     async def count(self) -> int:
-        from sqlalchemy import func
         async with AsyncSessionLocal() as db:
             result = await db.execute(select(func.count()).select_from(CveEmbedding))
             return result.scalar_one()

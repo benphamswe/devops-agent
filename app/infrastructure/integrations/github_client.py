@@ -1,6 +1,7 @@
 """
 GitHub API client — fetch workflow run artifacts and download SARIF/JSON files.
 """
+import base64
 import io
 import logging
 import zipfile
@@ -76,7 +77,6 @@ async def create_branch(branch_name: str, from_sha: str) -> None:
 
 async def get_file(path: str, branch: str) -> dict:
     """Returns {content (decoded str), sha, encoding}"""
-    import base64
     url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/contents/{path}"
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.get(url, headers=_headers(), params={"ref": branch})
@@ -87,7 +87,6 @@ async def get_file(path: str, branch: str) -> dict:
 
 
 async def update_file(path: str, branch: str, content: str, file_sha: str, message: str) -> None:
-    import base64
     url = f"{GITHUB_API}/repos/{settings.github_owner}/{settings.github_repo}/contents/{path}"
     async with httpx.AsyncClient(timeout=15) as client:
         resp = await client.put(url, headers=_headers(), json={

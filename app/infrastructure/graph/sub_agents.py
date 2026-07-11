@@ -23,6 +23,7 @@ from langgraph.types import Command
 
 from app.infrastructure.graph.state import AgentState
 from app.infrastructure.tools.agent.context_tools import DEEP_AGENT_TOOLS
+from app.shared.run_context import get_run_context
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,8 @@ def create_task_tool(
 
         sub_agent = compiled[subagent_type]
         logger.info("task: delegating to sub-agent '%s'", subagent_type)
+        ctx = get_run_context(runtime.config)
+        logger.info("task: user=%s agent=%s", ctx.get("user_id", "?"), subagent_type)
 
         # Pass the original user message as context (item 1) so the sub-agent
         # understands the full intent, not just the decomposed sub-task.

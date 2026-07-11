@@ -101,6 +101,35 @@ def load_subagents_config() -> dict:
     return yaml.safe_load((_AGENTS_DIR / "subagents.yaml").read_text(encoding="utf-8")) or {}
 
 
+def validate_agent_manifest() -> list[str]:
+    """Cross-check subagents.yaml against the agents/ directory.
+
+    Returns a list of warning strings (empty if all agents are valid).
+    The YAML has a top-level 'agents:' key; this function handles both the
+    nested form {"agents": {...}} and the flat form {name: spec, ...}.
+    """
+    warnings = []
+    try:
+        raw = load_subagents_config()
+        # subagents.yaml uses a top-level 'agents:' key
+        config = raw.get("agents", raw) if isinstance(raw, dict) else {}
+        agents_dir = _AGENTS_DIR
+        for name, spec in config.items():
+            tools_path = agents_dir / name / "tools.py"
+            if not tools_path.exists():
+                warnings.append(
+                    f"Agent '{name}' in subagents.yaml has no tools.py at {tools_path}"
+                )
+            skill_path = agents_dir / name / "SKILL.md"
+            if not skill_path.exists():
+                warnings.append(
+                    f"Agent '{name}' in subagents.yaml has no SKILL.md at {skill_path}"
+                )
+    except Exception as e:
+        warnings.append(f"validate_agent_manifest: could not read subagents.yaml: {e}")
+    return warnings
+
+
 # ---------------------------------------------------------------------------
 # Prompt builder
 # ---------------------------------------------------------------------------

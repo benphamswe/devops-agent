@@ -9,6 +9,15 @@ class Todo(TypedDict):
     status: Literal["pending", "in_progress", "completed"]
 
 
+def agent_outputs_reducer(left: dict | None, right: dict | None) -> dict:
+    """Merge agent outputs: right wins on key conflict."""
+    if left is None:
+        return right or {}
+    if right is None:
+        return left
+    return {**left, **right}
+
+
 def file_reducer(left: dict | None, right: dict | None) -> dict:
     """Merge two file dicts: right-side keys win; left-side keys not in right are kept."""
     if left is None:
@@ -30,5 +39,9 @@ class AgentState(TypedDict):
     files: Annotated[NotRequired[dict[str, str]], file_reducer]
     # Required by create_react_agent to limit runaway tool-call loops
     remaining_steps: NotRequired[RemainingSteps]
-    # Structured triage result written by triage_node, read by remediation_node
-    triage_handoff: NotRequired[dict]
+    # Generic per-agent structured outputs: keyed by agent name, merged across turns
+    agent_outputs: Annotated[NotRequired[dict], agent_outputs_reducer]
+    # Set by router_node when the request is complex; triggers planning_node
+    needs_planning: NotRequired[bool]
+    # Parallel fan-out: list of batches; all agents in a batch run concurrently
+    parallel_queue: NotRequired[list[list[str]]]

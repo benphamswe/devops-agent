@@ -19,19 +19,30 @@ Checkpointing via AsyncPostgresSaver — each Slack thread has its own conversat
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import re
 
+from langchain_core.messages import HumanMessage, SystemMessage, trim_messages
 from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import create_react_agent
+from psycopg_pool import AsyncConnectionPool
 from app.infrastructure.graph.supervisor import SupervisorRouter, CONFIDENCE_THRESHOLD
+from app.infrastructure.repositories.memory_repository import SqlAlchemyMemoryRepository
 
 from app.shared.config import settings
 from app.shared.run_context import get_run_context
 from app.infrastructure.llm.factory import get_llm
 from app.infrastructure.graph.reflection import reflection_node, reflection_should_retry
-from app.infrastructure.graph.skill_loader import build_agent_prompt, load_skill_tools, load_system_prompt
+from app.infrastructure.graph.skill_loader import (
+    build_agent_prompt,
+    load_skill_tools,
+    load_system_prompt,
+    validate_agent_manifest,
+)
 from app.infrastructure.graph.state import AgentState
 from app.infrastructure.tools.agent.context_tools import DEEP_AGENT_TOOLS
 from app.infrastructure.graph.sub_agents import create_task_tool
@@ -95,6 +106,18 @@ _DATA_ANALYSIS_KW = re.compile(
     r"top.*lỗi|lỗi.*nhiều\s*nhất|tỷ\s*lệ.*xử\s*lý|theo\s*thời\s*gian)",
     re.IGNORECASE | re.UNICODE,
 )
+# Complexity detector — long or explicitly multi-step requests route through planning_node
+_PLANNING_KW = re.compile(
+    r"(từng\s*bước|step.?by.?step|phân\s*tích\s*toàn\s*bộ|full\s*analysis|"
+    r"comprehensive|tổng\s*hợp|tất\s*cả.*finding|all.*finding|overview\s*of)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+
+def _needs_planning(text: str) -> bool:
+    return bool(_PLANNING_KW.search(text)) or len(text) > 200
+
+
 # Short affirmations — route based on conversation history instead of keyword matching
 _AFFIRMATION = re.compile(
     r"^(confirm|yes|ok|được|đồng\s*ý|xác\s*nhận|ừ|oke|sure|có|tiến\s*hành|làm\s*đi|đi\s*thôi|go|proceed|tiếp tục)\s*[!.]*$",
@@ -175,12 +198,6 @@ _llm = get_llm()
 # CVE research sub-agent prompt — loaded from infrastructure/prompts/system/
 _CVE_RESEARCH_PROMPT = load_system_prompt("cve_researcher")
 
-from app.infrastructure.graph.tools import (
-    tool_deep_research_cve,
-    tool_search_web,
-    tool_fetch_url,
-)
-
 _triage_task_tool = create_task_tool(
     sub_agent_specs=[
         {
@@ -251,8 +268,6 @@ async def trim_context_node(state: AgentState) -> dict:
     on a human or tool turn (LangChain trim_messages semantics). A SystemMessage
     note is prepended so the agent knows context was cut.
     """
-    from langchain_core.messages import SystemMessage, trim_messages
-
     messages = state["messages"]
     max_msgs = settings.agent_max_messages
     if len(messages) <= max_msgs:
@@ -310,7 +325,12 @@ async def router_node(state: AgentState) -> dict:
         # Unambiguous — use fast regex path
         intent = _classify_intent(last_msg, history)
         logger.info("Router (regex): intent=%r", intent)
-        return {"next": intent, "agent_queue": [], "reflection_retry_count": 0}
+        return {
+            "next": intent,
+            "agent_queue": [],
+            "reflection_retry_count": 0,
+            "needs_planning": _needs_planning(last_msg),
+        }
 
     if matches == 0:
         # No keyword in current message — look at recent history for context.
@@ -318,8 +338,18 @@ async def router_node(state: AgentState) -> dict:
         context = _intent_from_recent_history(history)
         if context:
             logger.info("Router (history fallback): intent=%r", context)
-            return {"next": context, "agent_queue": [], "reflection_retry_count": 0}
-        return {"next": "analysis", "agent_queue": [], "reflection_retry_count": 0}
+            return {
+                "next": context,
+                "agent_queue": [],
+                "reflection_retry_count": 0,
+                "needs_planning": _needs_planning(last_msg),
+            }
+        return {
+            "next": "analysis",
+            "agent_queue": [],
+            "reflection_retry_count": 0,
+            "needs_planning": _needs_planning(last_msg),
+        }
 
     # Multi-keyword — delegate to LLM supervisor
     supervisor = SupervisorRouter(get_llm())
@@ -334,6 +364,7 @@ async def router_node(state: AgentState) -> dict:
             "next": "analysis",
             "agent_queue": [],
             "reflection_retry_count": 0,
+            "needs_planning": False,
             "messages": [HumanMessage(content=(
                 "Yêu cầu của bạn chưa đủ rõ để xác định hành động cụ thể. "
                 "Bạn có thể nói rõ hơn? Ví dụ: "
@@ -343,10 +374,61 @@ async def router_node(state: AgentState) -> dict:
         }
 
     primary = route_result.agents[0]
-    queue = route_result.agents[1:] if len(route_result.agents) > 1 else []
-    logger.info("Router (LLM): primary=%r queue=%r confidence=%.2f",
-                primary, queue, route_result.confidence)
-    return {"next": primary, "agent_queue": queue, "reflection_retry_count": 0}
+    remaining = route_result.agents[1:] if len(route_result.agents) > 1 else []
+    logger.info("Router (LLM): primary=%r remaining=%r confidence=%.2f",
+                primary, remaining, route_result.confidence)
+    # Agents that have no dependency on triage/remediation output can run concurrently.
+    PARALLEL_SAFE = {"analysis", "audit", "data_analysis", "pentest"}
+    if remaining and all(a in PARALLEL_SAFE for a in remaining):
+        return {
+            "next": primary,
+            "agent_queue": [],
+            "parallel_queue": [remaining],
+            "reflection_retry_count": 0,
+            "needs_planning": _needs_planning(last_msg),
+        }
+    return {
+        "next": primary,
+        "agent_queue": remaining,
+        "parallel_queue": [],
+        "reflection_retry_count": 0,
+        "needs_planning": _needs_planning(last_msg),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Planning node — decomposes complex requests into a TODO list
+# ---------------------------------------------------------------------------
+
+async def planning_node(state: AgentState) -> dict:
+    """Decompose complex requests into a TODO list before the specialist runs.
+
+    Called only for long or explicitly multi-step requests. Uses the LLM
+    to produce a structured plan written into state.todos so the downstream
+    specialist can start with a ready task list.
+    """
+    last_msg = state["messages"][-1].content if state["messages"] else ""
+    plan_prompt = (
+        "You are a planning assistant for a security operations agent. "
+        "Read the user request below and produce a concise, ordered TODO list "
+        "(3-7 items) that a specialist agent should follow to complete it. "
+        "Return ONLY a JSON array of objects with keys 'content' (string) "
+        "and 'status' ('pending'). No other text.\n\nRequest: " + last_msg
+    )
+    try:
+        llm = get_llm()
+        resp = await llm.ainvoke([HumanMessage(content=plan_prompt)])
+        raw = getattr(resp, "content", "") or ""
+        # Strip markdown fences if present (e.g. ```json ... ```)
+        raw = re.sub(r"^```(?:json)?\s*", "", raw.strip())
+        raw = re.sub(r"\s*```$", "", raw).strip()
+        todos = json.loads(raw)
+        if isinstance(todos, list) and todos:
+            logger.info("planning_node: produced %d todos", len(todos))
+            return {"todos": todos}
+    except Exception:
+        logger.debug("planning_node: failed to parse plan (non-fatal)", exc_info=True)
+    return {}
 
 
 # ---------------------------------------------------------------------------
@@ -354,12 +436,93 @@ async def router_node(state: AgentState) -> dict:
 # ---------------------------------------------------------------------------
 
 async def drain_queue_node(state: AgentState) -> dict:
-    """Pop the next agent from agent_queue, or signal END if the queue is empty."""
-    queue = state.get("agent_queue", [])
-    if not queue:
+    """Pop the next agent from agent_queue, or run a parallel batch from parallel_queue.
+
+    Parallel fan-out:
+      If parallel_queue is non-empty, pops the first batch and runs all agents in it
+      concurrently via asyncio.gather. Messages from all results are merged. After the
+      batch completes, continues with seq_queue (sequential) or the next parallel batch.
+
+    Sequential dispatch (backward-compatible):
+      When parallel_queue is empty, pops the first entry from agent_queue and routes to it.
+      When prior agents left structured outputs in agent_outputs, injects a summary
+      as a synthetic HumanMessage so the next specialist has context automatically.
+    """
+    _SUBGRAPH_MAP = {
+        "analysis": analysis_subgraph,
+        "audit": audit_subgraph,
+        "data_analysis": data_analysis_subgraph,
+        "pentest": pentest_subgraph,
+    }
+    _DEEP_AGENTS = {"analysis", "data_analysis"}
+
+    p_queue = state.get("parallel_queue") or []
+    seq_queue = state.get("agent_queue", [])
+
+    if p_queue:
+        batch = p_queue[0]
+        remaining_p = p_queue[1:]
+        logger.info("drain_queue: running parallel batch=%r", batch)
+
+        async def run_one(name: str) -> dict:
+            sg = _SUBGRAPH_MAP.get(name)
+            if sg is None:
+                logger.warning("drain_queue parallel: unknown agent=%s, skipping", name)
+                return {}
+            if name in _DEEP_AGENTS:
+                return await _call_deep_subgraph(sg, state, None)
+            return await _call_subgraph(sg, state, None)
+
+        results = await asyncio.gather(*[run_one(n) for n in batch], return_exceptions=True)
+
+        all_messages = []
+        for r in results:
+            if isinstance(r, Exception):
+                logger.warning("drain_queue parallel: agent failed: %s", r)
+            elif isinstance(r, dict):
+                all_messages.extend(r.get("messages", []))
+
+        if seq_queue:
+            next_agent = seq_queue[0]
+            return {
+                "next": next_agent,
+                "agent_queue": seq_queue[1:],
+                "parallel_queue": remaining_p,
+                "messages": all_messages,
+            }
+        elif remaining_p:
+            return {
+                "next": "__end__",
+                "parallel_queue": remaining_p,
+                "agent_queue": [],
+                "messages": all_messages,
+            }
+        else:
+            return {
+                "next": "__end__",
+                "parallel_queue": [],
+                "agent_queue": [],
+                "messages": all_messages,
+            }
+
+    # Original sequential dispatch
+    if not seq_queue:
         return {"next": "__end__", "agent_queue": []}
-    next_agent = queue[0]
-    return {"next": next_agent, "agent_queue": queue[1:]}
+    next_agent = seq_queue[0]
+    remaining = seq_queue[1:]
+
+    outputs = state.get("agent_outputs") or {}
+    update: dict = {"next": next_agent, "agent_queue": remaining}
+    if outputs:
+        lines = []
+        for agent_name, data in outputs.items():
+            if isinstance(data, dict):
+                summary = ", ".join(f"{k}: {v}" for k, v in list(data.items())[:4])
+            else:
+                summary = str(data)[:200]
+            lines.append(f"[{agent_name}]: {summary}")
+        update["messages"] = [HumanMessage(content=f"[Kết quả từ các bước trước]\n" + "\n".join(lines))]
+    return update
 
 
 # ---------------------------------------------------------------------------
@@ -374,8 +537,6 @@ async def memory_load_node(state: AgentState) -> dict:
     Stored in loaded_memories so the downstream specialist prompts can see them.
     """
     try:
-        from app.infrastructure.repositories.memory_repository import SqlAlchemyMemoryRepository
-
         repo = SqlAlchemyMemoryRepository()
         last_msg = state["messages"][-1].content if state["messages"] else ""
         keywords = re.findall(
@@ -387,6 +548,25 @@ async def memory_load_node(state: AgentState) -> dict:
         for kw in keywords[:3]:  # limit to 3 lookups to avoid DB fan-out
             results = await repo.search(kw, limit=2)
             memories.extend(r["value"] for r in results)
+
+        user_id_for_load = state.get("user_id", "")
+        # Restore cross-thread planning state if current thread has no todos/files
+        if not state.get("todos") and not state.get("files"):
+            try:
+                todos_row = await repo.get_by_key(
+                    f"planning:todos:{user_id_for_load}", user_id_for_load
+                )
+                if todos_row:
+                    restored = json.loads(todos_row["value"])
+                    if restored:
+                        logger.info(
+                            "memory_load_node: restored %d todos from previous thread",
+                            len(restored),
+                        )
+                        return {"loaded_memories": memories, "todos": restored}
+            except Exception:
+                logger.debug("memory_load_node: todo restore failed (non-fatal)", exc_info=True)
+
         if memories:
             return {"loaded_memories": memories}
     except Exception:
@@ -401,8 +581,6 @@ async def memory_save_node(state: AgentState, config: RunnableConfig) -> dict:
     approval events keyed by finding ID so future turns can recall them.
     """
     try:
-        from app.infrastructure.repositories.memory_repository import SqlAlchemyMemoryRepository
-
         ai_msgs = [
             m for m in state["messages"]
             if hasattr(m, "type") and m.type == "ai"
@@ -440,6 +618,26 @@ async def memory_save_node(state: AgentState, config: RunnableConfig) -> dict:
                     value=f"Finding #{fid} was approved. Summary: {last_reply[:200]}",
                     user_id=user_id,
                     thread_id=thread_id,
+                )
+
+        # Persist planning state (todos + files) for cross-thread recall
+        todos = state.get("todos")
+        files = state.get("files")
+        if todos:
+            await repo.save(
+                key=f"planning:todos:{user_id}",
+                value=json.dumps(todos, ensure_ascii=False),
+                user_id=user_id,
+                thread_id="__cross_thread__",
+            )
+        if files:
+            file_keys = list((files or {}).keys())
+            if file_keys:
+                await repo.save(
+                    key=f"planning:files_index:{user_id}",
+                    value=", ".join(file_keys[:20]),
+                    user_id=user_id,
+                    thread_id="__cross_thread__",
                 )
     except Exception:
         logger.debug("memory_save_node failed (non-fatal)", exc_info=True)
@@ -508,7 +706,7 @@ async def analysis_node(state: AgentState, config) -> dict:
 
 async def remediation_node(state: AgentState, config) -> dict:
     logger.info("node=remediation")
-    handoff = state.get("triage_handoff")
+    handoff = (state.get("agent_outputs") or {}).get("triage")
     if handoff:
         verdict = handoff.get("verdict", "unknown")
         confidence = handoff.get("confidence", "unknown")
@@ -541,19 +739,19 @@ async def triage_node(state: AgentState, config) -> dict:
     if handoff:
         logger.info("triage_node: handoff extracted finding_id=%s verdict=%s",
                     handoff.get("finding_id"), handoff.get("verdict"))
-        result["triage_handoff"] = handoff
+        existing = state.get("agent_outputs") or {}
+        result["agent_outputs"] = {**existing, "triage": handoff}
     return result
 
 
 def _extract_triage_handoff(messages: list) -> dict | None:
     """Scan ToolMessages for the last tool_triage_finding result and return it as a dict."""
-    import json as _json
     for msg in reversed(messages):
         if getattr(msg, "type", "") != "tool":
             continue
         content = getattr(msg, "content", "") or ""
         try:
-            data = _json.loads(content)
+            data = json.loads(content)
             if isinstance(data, dict) and "verdict" in data and "finding_id" in data:
                 return data
         except (ValueError, TypeError):
@@ -576,9 +774,6 @@ _checkpointer = None
 
 async def init_checkpointer() -> None:
     global _checkpointer
-    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-    from psycopg_pool import AsyncConnectionPool
-
     conn_string = settings.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
     pool = AsyncConnectionPool(conninfo=conn_string, max_size=10, open=False, kwargs={"autocommit": True})
     await pool.open()
@@ -593,6 +788,7 @@ def _build(checkpointer) -> object:
     workflow.add_node("trim_context", trim_context_node)
     workflow.add_node("memory_load", memory_load_node)
     workflow.add_node("router", router_node)
+    workflow.add_node("planning", planning_node)
     workflow.add_node("analysis", analysis_node)
     workflow.add_node("remediation", remediation_node)
     workflow.add_node("audit", audit_node)
@@ -608,6 +804,19 @@ def _build(checkpointer) -> object:
     workflow.add_edge("memory_load", "router")
     workflow.add_conditional_edges(
         "router",
+        lambda state: "planning" if state.get("needs_planning") else state.get("next", "analysis"),
+        {
+            "planning": "planning",
+            "analysis": "analysis",
+            "remediation": "remediation",
+            "audit": "audit",
+            "triage": "triage",
+            "pentest": "pentest",
+            "data_analysis": "data_analysis",
+        },
+    )
+    workflow.add_conditional_edges(
+        "planning",
         lambda state: state.get("next", "analysis"),
         {
             "analysis": "analysis",
@@ -669,5 +878,13 @@ async def init_graph() -> None:
     global graph
     logger.info("init_graph: initializing checkpointer and building graph")
     await init_checkpointer()
+    manifest_warnings = validate_agent_manifest()
+    for w in manifest_warnings:
+        logger.warning("agent manifest: %s", w)
+    if manifest_warnings:
+        logger.warning(
+            "agent manifest: %d issue(s) found — check subagents.yaml vs agents/ directory",
+            len(manifest_warnings),
+        )
     graph = _build(_checkpointer)
     logger.info("init_graph: graph ready")

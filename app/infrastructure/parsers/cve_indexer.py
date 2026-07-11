@@ -17,6 +17,7 @@ import sqlite3
 from pathlib import Path
 
 from app.application.ports.ports import EmbeddingGateway
+from app.infrastructure.embeddings.embedding_gateway import OpenAICompatEmbeddingGateway
 from app.infrastructure.repositories.cve_embedding_repository import CveEmbeddingRepository
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,6 @@ class CveIndexingService:
         db_path: Path = _DEFAULT_DB,
     ) -> None:
         if embeddings is None:
-            from app.infrastructure.embeddings.embedding_gateway import OpenAICompatEmbeddingGateway
             embeddings = OpenAICompatEmbeddingGateway()
         if repo is None:
             repo = CveEmbeddingRepository()
