@@ -19,10 +19,10 @@ from app.shared.config import settings
 from app.application.dto.research import CVEResearchResultDTO
 from app.application.dto.triage import TriageResultDTO
 from app.infrastructure.repositories.finding_repository import SqlAlchemyFindingRepository
-from app.infrastructure.repositories.finding_retriever import LexicalFindingRetriever
 from app.application.ports.ports import (
     CodeContextGateway,
     DeepResearchGateway,
+    FindingRetriever,
     LLMGateway,
 )
 
@@ -41,7 +41,7 @@ class TriageFindingUseCase:
         repo: SqlAlchemyFindingRepository,
         code_ctx: CodeContextGateway,
         llm: LLMGateway,
-        retriever: LexicalFindingRetriever,
+        retriever: FindingRetriever,
         deep_research: DeepResearchGateway | None = None,
     ) -> None:
         self._repo = repo

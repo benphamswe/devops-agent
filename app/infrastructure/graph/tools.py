@@ -11,6 +11,7 @@ from app.infrastructure.tools.analysis.e2b_sandbox import run_analysis_in_sandbo
 from app.shared.config import settings
 from app.infrastructure.repositories.finding_repository import SqlAlchemyFindingRepository
 from app.infrastructure.repositories.finding_retriever import (
+    HybridFindingRetriever,
     LexicalFindingRetriever,
     PgVectorFindingRetriever,
 )
@@ -54,11 +55,14 @@ _deep_cve_research = DeepCVEResearchUseCase(_deep_research_gateway)
 _finding_repo = SqlAlchemyFindingRepository()
 _code_ctx = GitHubCodeContextGateway()
 
-# RAG backend: pgvector when configured and an embedding provider is available,
-# otherwise the lexical retriever (which is also pgvector's runtime fallback).
+# RAG backend: hybrid RRF (pgvector + lexical) when configured and embeddings are
+# available; otherwise falls back to lexical-only. PgVectorFindingRetriever itself
+# also falls back to lexical on any vector query failure, so there are two layers
+# of degradation before the system ever returns an empty result.
 _lexical_retriever = LexicalFindingRetriever(_finding_repo)
 if settings.rag_backend.lower() == "pgvector" and _embeddings.available():
-    _retriever = PgVectorFindingRetriever(_embeddings, fallback=_lexical_retriever)
+    _dense_retriever = PgVectorFindingRetriever(_embeddings, fallback=_lexical_retriever)
+    _retriever = HybridFindingRetriever(_dense_retriever, _lexical_retriever)
 else:
     _retriever = _lexical_retriever
 _triage = TriageFindingUseCase(

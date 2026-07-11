@@ -1,13 +1,18 @@
-"""Lexical/structured FindingRetriever (adapter, layer 3) — default RAG retriever.
+"""RAG retrievers for findings: lexical, pgvector (dense), and hybrid (RRF fusion).
 
-No vector DB (see docs/adr/0003): similarity is a transparent additive score over
-fields the system already has. The port (usecases.ports.FindingRetriever) is the seam
-for swapping in an embedding/pgvector retriever later without touching the use case.
+Three concrete FindingRetriever implementations, all satisfying the port defined in
+app.application.ports.ports.FindingRetriever:
+
+  LexicalFindingRetriever  — additive field-match + Jaccard score; no vector DB.
+  PgVectorFindingRetriever — cosine distance via pgvector; min_score threshold filter;
+                             falls back to lexical when embeddings are unavailable.
+  HybridFindingRetriever   — RRF fusion of dense + lexical; best of both worlds.
 
 score_similarity is a pure function — unit-tested without a DB or network.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import TYPE_CHECKING
@@ -17,7 +22,7 @@ from sqlalchemy import or_, select
 from app.infrastructure.databases.engine import AsyncSessionLocal
 from app.application.dto.findings import SimilarFindingDTO
 from app.domain.entities.finding import Finding
-from app.application.ports.ports import EmbeddingGateway
+from app.application.ports.ports import EmbeddingGateway, FindingRetriever
 
 if TYPE_CHECKING:
     from app.infrastructure.repositories.finding_repository import SqlAlchemyFindingRepository
@@ -110,7 +115,7 @@ def finding_embedding_text(finding: Finding) -> str:
     return "\n".join(parts)
 
 
-class LexicalFindingRetriever:
+class LexicalFindingRetriever(FindingRetriever):
     def __init__(self, repo: SqlAlchemyFindingRepository) -> None:
         self._repo = repo
 
@@ -149,18 +154,32 @@ def _has_resolution_signal():
     )
 
 
-class PgVectorFindingRetriever:
+class PgVectorFindingRetriever(FindingRetriever):
     """Embedding-based RAG retriever backed by pgvector (cosine distance).
 
     The query finding is embedded (its stored embedding if present, otherwise on the
     fly), then resolved candidates are ranked by cosine distance in the database.
+
+    Results below min_score (cosine similarity) are discarded — this prevents
+    semantically distant precedents from appearing in the triage context and
+    misleading the LLM. The DB over-fetches by 3x so the threshold can filter
+    freely without returning fewer than k results unnecessarily.
+
     Falls back to the injected lexical retriever when embeddings are unavailable or
     the query cannot be embedded, so retrieval always returns best-effort context.
     """
 
-    def __init__(self, embeddings: EmbeddingGateway, fallback: LexicalFindingRetriever) -> None:
+    _DEFAULT_MIN_SCORE = 0.6
+
+    def __init__(
+        self,
+        embeddings: EmbeddingGateway,
+        fallback: LexicalFindingRetriever,
+        min_score: float = _DEFAULT_MIN_SCORE,
+    ) -> None:
         self._embeddings = embeddings
         self._fallback = fallback
+        self._min_score = min_score
 
     async def _query_vector(self, finding: Finding) -> list[float] | None:
         stored = getattr(finding, "embedding", None)
@@ -174,10 +193,11 @@ class PgVectorFindingRetriever:
     async def find_similar(self, finding: Finding, k: int = 5) -> list[SimilarFindingDTO]:
         qvec = await self._query_vector(finding)
         if qvec is None:
-            # No usable embedding -> degrade to lexical retrieval.
             return await self._fallback.find_similar(finding, k=k)
 
         try:
+            # Over-fetch so the score threshold can filter without starving the result.
+            fetch_limit = max(1, k) * 3
             distance = Finding.embedding.cosine_distance(qvec).label("distance")
             q = (
                 select(Finding, distance)
@@ -185,7 +205,7 @@ class PgVectorFindingRetriever:
                 .where(Finding.embedding.is_not(None))
                 .where(Finding.id != finding.id)
                 .order_by(distance)
-                .limit(max(1, k))
+                .limit(fetch_limit)
             )
             async with AsyncSessionLocal() as db:
                 rows = (await db.execute(q)).all()
@@ -195,8 +215,9 @@ class PgVectorFindingRetriever:
 
         out: list[SimilarFindingDTO] = []
         for c, dist in rows:
-            # cosine_distance in [0, 2]; cosine similarity = 1 - distance.
             score = max(0.0, 1.0 - float(dist)) if dist is not None else 0.0
+            if score < self._min_score:
+                continue
             out.append(
                 SimilarFindingDTO(
                     finding_id=c.id,
@@ -206,6 +227,69 @@ class PgVectorFindingRetriever:
                     status=c.status,
                     resolution=_resolution_summary(c),
                     score=round(score, 3),
+                )
+            )
+            if len(out) >= k:
+                break
+        return out
+
+
+# RRF constant: rank 0 is treated as position rrf_k+1 in the denominator.
+# Standard value is 60 (Robertson & Zaragoza, 2009).
+_RRF_K = 60
+
+
+class HybridFindingRetriever(FindingRetriever):
+    """Reciprocal Rank Fusion of dense (pgvector) and sparse (lexical) retrievers.
+
+    Both retrievers run in parallel. Their ranked lists are merged via RRF so a
+    finding that scores well in both signals ranks highest. This gives better
+    recall than pgvector alone when vector coverage is sparse (new findings with
+    no stored embedding) and better precision than lexical alone for semantically
+    similar findings with different field values.
+    """
+
+    def __init__(
+        self,
+        dense: PgVectorFindingRetriever,
+        lexical: LexicalFindingRetriever,
+        rrf_k: int = _RRF_K,
+    ) -> None:
+        self._dense = dense
+        self._lexical = lexical
+        self._rrf_k = rrf_k
+
+    async def find_similar(self, finding: Finding, k: int = 5) -> list[SimilarFindingDTO]:
+        fetch_k = max(1, k) * 3
+        dense_results, lexical_results = await asyncio.gather(
+            self._dense.find_similar(finding, k=fetch_k),
+            self._lexical.find_similar(finding, k=fetch_k),
+        )
+
+        rrf_scores: dict[int, float] = {}
+        id_to_dto: dict[int, SimilarFindingDTO] = {}
+
+        for rank, dto in enumerate(dense_results):
+            rrf_scores[dto.finding_id] = rrf_scores.get(dto.finding_id, 0.0) + 1.0 / (self._rrf_k + rank + 1)
+            id_to_dto[dto.finding_id] = dto
+
+        for rank, dto in enumerate(lexical_results):
+            rrf_scores[dto.finding_id] = rrf_scores.get(dto.finding_id, 0.0) + 1.0 / (self._rrf_k + rank + 1)
+            id_to_dto.setdefault(dto.finding_id, dto)
+
+        sorted_ids = sorted(rrf_scores, key=lambda fid: rrf_scores[fid], reverse=True)
+        out: list[SimilarFindingDTO] = []
+        for fid in sorted_ids[:k]:
+            dto = id_to_dto[fid]
+            out.append(
+                SimilarFindingDTO(
+                    finding_id=dto.finding_id,
+                    rule_id=dto.rule_id,
+                    severity=dto.severity,
+                    file_path=dto.file_path,
+                    status=dto.status,
+                    resolution=dto.resolution,
+                    score=round(rrf_scores[fid], 4),
                 )
             )
         return out
