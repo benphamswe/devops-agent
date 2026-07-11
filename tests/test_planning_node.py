@@ -83,7 +83,7 @@ async def test_planning_node_returns_todos_for_long_message():
     ])
     state = _make_state("a" * 250)
 
-    with patch("app.infrastructure.graph.graph.get_llm", return_value=_fake_llm(todos_payload)):
+    with patch("app.infrastructure.graph.nodes.planning.get_llm", return_value=_fake_llm(todos_payload)):
         result = await planning_node(state)
 
     assert "todos" in result
@@ -98,7 +98,7 @@ async def test_planning_node_handles_parse_failure():
 
     state = _make_state("a" * 250)
 
-    with patch("app.infrastructure.graph.graph.get_llm", return_value=_fake_llm("invalid json {")):
+    with patch("app.infrastructure.graph.nodes.planning.get_llm", return_value=_fake_llm("invalid json {")):
         result = await planning_node(state)
 
     assert result == {}
@@ -110,7 +110,7 @@ async def test_planning_node_handles_empty_list():
 
     state = _make_state("a" * 250)
 
-    with patch("app.infrastructure.graph.graph.get_llm", return_value=_fake_llm("[]")):
+    with patch("app.infrastructure.graph.nodes.planning.get_llm", return_value=_fake_llm("[]")):
         result = await planning_node(state)
 
     # Empty list is treated as a parse failure — returns {} so no todos are set
@@ -128,7 +128,7 @@ async def test_planning_node_strips_markdown_fences():
     )
     state = _make_state("a" * 250)
 
-    with patch("app.infrastructure.graph.graph.get_llm", return_value=_fake_llm(todos_payload)):
+    with patch("app.infrastructure.graph.nodes.planning.get_llm", return_value=_fake_llm(todos_payload)):
         result = await planning_node(state)
 
     assert "todos" in result
