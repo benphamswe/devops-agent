@@ -27,6 +27,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import create_react_agent
 
 from app.shared.config import settings
+from app.shared.run_context import get_run_context
 from app.infrastructure.llm.factory import get_llm
 from app.infrastructure.graph.reflection import reflection_node, reflection_should_retry
 from app.infrastructure.graph.skill_loader import build_agent_prompt, load_skill_tools, load_system_prompt
@@ -391,8 +392,9 @@ async def memory_save_node(state: AgentState, config: RunnableConfig) -> dict:
             return {}
         last_reply = ai_msgs[-1].content or ""
         repo = SqlAlchemyMemoryRepository()
-        user_id = state.get("user_id", "system")
-        thread_id = (config.get("configurable") or {}).get("thread_id", "unknown")
+        ctx = get_run_context(config)
+        user_id = ctx.get("user_id") or state.get("user_id", "system")
+        thread_id = ctx.get("thread_id") or "unknown"
 
         # Persist triage verdicts
         verdict_match = re.search(

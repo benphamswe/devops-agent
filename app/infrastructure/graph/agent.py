@@ -4,19 +4,46 @@ Delegates to the LangGraph multi-agent graph.
 """
 import asyncio
 import logging
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 from langchain_core.messages import HumanMessage
-from langchain_core.runnables import RunnableConfig
 from langgraph.errors import GraphInterrupt, GraphRecursionError
 
 from app.shared.guardrails import injection_guard
+from app.shared.run_context import make_config
 from app.infrastructure.graph import graph as _graph_module
 
 logger = logging.getLogger(__name__)
 
 _MAX_RETRIES = 3
 _RETRY_DELAY = 60  # seconds — Gemini free tier asks to retry after ~57s
+
+# Tools that run every turn and produce noisy status lines if surfaced.
+_SILENT_TOOLS = frozenset({"read_todos", "ls_files"})
+
+
+async def ainterleave_events(
+    graph, inputs: dict, config
+) -> AsyncIterator[tuple[str, Any]]:
+    """Async generator that interleaves chat-model tokens and tool-call events.
+
+    Yields:
+        ("messages", str)         — incremental AI text chunk
+        ("tool_calls", dict)      — {"name": str, "input": dict} when a tool starts
+
+    Equivalent of LangChain 1.x stream_events(v3).interleave("messages","tool_calls")
+    but async-safe and compatible with astream_events(v2).
+    """
+    async for event in graph.astream_events(inputs, config=config, version="v2"):
+        etype = event.get("event", "")
+        if etype == "on_chat_model_stream":
+            text = _chunk_text(event.get("data", {}).get("chunk"))
+            if text:
+                yield ("messages", text)
+        elif etype == "on_tool_start":
+            name = event.get("name", "")
+            tool_input = event.get("data", {}).get("input", {})
+            yield ("tool_calls", {"name": name, "input": tool_input})
 
 
 class DevSecAgent:
@@ -39,12 +66,12 @@ class DevSecAgent:
         effective_thread = thread_id or f"dm:{user_id}"
         logger.info("run user=%s thread=%s text=%.120r", user_id, effective_thread, user_message)
 
-        config = RunnableConfig(configurable={
-            "thread_id": effective_thread,
-            "user_id": user_id,
-            "channel_id": channel_id,
-            "thread_ts": thread_ts,
-        })
+        config = make_config(
+            thread_id=effective_thread,
+            user_id=user_id,
+            channel_id=channel_id,
+            thread_ts=thread_ts,
+        )
 
         for attempt in range(_MAX_RETRIES):
             try:
@@ -131,28 +158,24 @@ class DevSecAgent:
             "user_id": user_id,
             "next": "",
         }
-        config = RunnableConfig(configurable={
-            "thread_id": effective_thread,
-            "user_id": user_id,
-            "channel_id": channel_id,
-            "thread_ts": thread_ts,
-        })
+        config = make_config(
+            thread_id=effective_thread,
+            user_id=user_id,
+            channel_id=channel_id,
+            thread_ts=thread_ts,
+        )
 
         for attempt in range(_MAX_RETRIES):
             emitted = False
             try:
-                # astream_events surfaces chat-model tokens from any depth — the
-                # specialists are nested create_react_agent subgraphs, so plain
-                # stream_mode="messages" on the parent graph misses their tokens.
-                async for event in _graph_module.graph.astream_events(
-                    inputs, config=config, version="v2"
-                ):
-                    if event.get("event") != "on_chat_model_stream":
-                        continue
-                    text = _chunk_text(event.get("data", {}).get("chunk"))
-                    if text:
+                async for kind, data in ainterleave_events(_graph_module.graph, inputs, config):
+                    if kind == "messages":
                         emitted = True
-                        yield text
+                        yield data
+                    elif kind == "tool_calls":
+                        name = data.get("name", "")
+                        if name and name not in _SILENT_TOOLS:
+                            yield f"_[{name}]_\n"
                 return
 
             except Exception as e:
