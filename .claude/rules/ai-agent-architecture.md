@@ -202,40 +202,37 @@ Reserved for future discrete sub-procedure skill bundles that agents invoke on d
 (e.g. a `deep_research` skill any agent can pick up mid-task). Currently empty.
 Do NOT put specialist agent definitions here — those live in `agents/`.
 
-## 8. Agent Definitions — `agents/`
+## 8. Agent Definitions — `infrastructure/agents/`
 
-One folder per specialist agent. Loaded at runtime by `infrastructure/graph/skill_loader.py`.
-
-```
-agents/
-├── subagents.yaml         # Declarative config: description + tool list per agent
-└── <name>/
-    ├── SKILL.md           # Human-readable spec — YAML frontmatter (name, description, tools)
-    ├── tools.py           # TOOLS list — imports callable tools from infrastructure/graph/tools.py
-    └── examples/
-        └── 01_<topic>.md  # Few-shot conversation examples, appended to the system prompt
-```
-
-## System Prompts — `infrastructure/prompts/system/`
-
-Loaded **once at startup**. Never at request time.
+One folder per specialist agent. Loaded at startup by `infrastructure/graph/skill_loader.py`.
+Lives inside `infrastructure/` because it is framework-level wiring (LangGraph), not business logic.
 
 ```
-infrastructure/prompts/system/
-  agents.md        # Shared brand context prepended to every agent's system prompt
-  <name>.md        # LLM-facing system prompt for each specialist (analysis, triage, …)
-  supervisor.md    # System prompt for the LLM supervisor router
+infrastructure/
+├── agents/
+│   ├── subagents.yaml         # Declarative config: description + tool list per agent
+│   └── <name>/
+│       ├── SKILL.md           # Human-readable spec — YAML frontmatter (name, description, tools)
+│       ├── tools.py           # TOOLS list — imports from infrastructure/graph/tools.py
+│       └── examples/
+│           └── 01_<topic>.md  # Few-shot conversation examples, appended to the system prompt
+└── prompts/
+    └── system/
+        ├── agents.md          # Shared brand context prepended to every agent's system prompt
+        ├── <name>.md          # LLM-facing system prompt per specialist (analysis, triage, …)
+        └── supervisor.md      # System prompt for the LLM supervisor router
 ```
 
-The separation between `agents/` and `infrastructure/prompts/system/` is deliberate:
+Both `agents/` and `prompts/system/` are siblings under `infrastructure/`. The path roots in
+`skill_loader.py` are both `Path(__file__).parents[1] / ...` — one level up from `graph/`.
 
 | What | Where | Loading |
 |---|---|---|
 | LLM system prompt (what the model reads) | `infrastructure/prompts/system/<name>.md` | Startup |
 | Shared brand context | `infrastructure/prompts/system/agents.md` | Startup |
-| Human-readable agent spec | `agents/<name>/SKILL.md` | Never (dev reference only) |
-| Tool set | `agents/<name>/tools.py` | Startup (graph wiring) |
-| Few-shot examples | `agents/<name>/examples/` | Startup (appended to prompt) |
+| Human-readable agent spec | `infrastructure/agents/<name>/SKILL.md` | Never (dev reference) |
+| Tool set | `infrastructure/agents/<name>/tools.py` | Startup (graph wiring) |
+| Few-shot examples | `infrastructure/agents/<name>/examples/` | Startup (appended to prompt) |
 
 ### How prompts are composed
 
@@ -259,11 +256,11 @@ in the same folder so the drift is easy to spot.
 
 ### Adding a new specialist agent
 
-1. Add a block in `agents/subagents.yaml` (description + tools list).
+1. Add a block in `infrastructure/agents/subagents.yaml` (description + tools list).
 2. Write `infrastructure/prompts/system/<name>.md` (LLM system prompt: role, workflow, constraints).
-3. Write `agents/<name>/SKILL.md` (frontmatter + one-paragraph human spec).
-4. Write `agents/<name>/tools.py` (import tools from `infrastructure/graph/tools.py`, define `TOOLS`).
-5. Add `agents/<name>/examples/` with at least one example conversation.
+3. Write `infrastructure/agents/<name>/SKILL.md` (frontmatter + one-paragraph human spec).
+4. Write `infrastructure/agents/<name>/tools.py` (import tools from `infrastructure/graph/tools.py`, define `TOOLS`).
+5. Add `infrastructure/agents/<name>/examples/` with at least one example conversation.
 6. Add node and edges in `infrastructure/graph/graph.py` — prompts and tools load automatically
    via `build_agent_prompt(name)` and `load_skill_tools(name)`.
 7. Register the keyword pattern in the regex router (`_classify_intent`) in `graph.py`.
@@ -311,7 +308,7 @@ infrastructure  (engine imports domain/base; repositories import domain/entities
 | An agent system prompt | `infrastructure/prompts/system/<name>.md` — loaded via `build_agent_prompt(name)` |
 | Shared agent context (language, emoji, constraints) | `infrastructure/prompts/system/agents.md` |
 | A non-agent prompt template (planner, evaluator) | `infrastructure/prompts/<type>/` (as .md) |
-| Agent human-readable spec + tool set + examples | `agents/<name>/` |
+| Agent human-readable spec + tool set + examples | `infrastructure/agents/<name>/` |
 | A scheduler/poller | `infrastructure/scheduler/` |
 | An HTTP controller | `interfaces/api/` |
 | A Slack command/event | `interfaces/slack/` |

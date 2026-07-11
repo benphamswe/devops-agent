@@ -1,15 +1,16 @@
 """
 Load agent prompts and skill definitions from their respective directories.
 
-Loading-time separation:
+Both directories live under app/infrastructure/ — siblings of graph/:
+
   app/infrastructure/prompts/system/   -- system prompts, loaded once at startup
     agents.md                          -- shared brand context prepended to every prompt
     <name>.md                          -- LLM-facing system prompt per specialist
-  agents/<name>/                       -- agent runtime definitions
+  app/infrastructure/agents/<name>/    -- agent runtime definitions
     SKILL.md                           -- human-readable spec (YAML frontmatter + description)
     tools.py                           -- TOOLS list for this specialist
     examples/01_<topic>.md             -- few-shot examples appended to the prompt
-  agents/subagents.yaml                -- declarative agent config (documentation)
+  app/infrastructure/agents/subagents.yaml  -- declarative agent config
 
 Usage:
   from app.infrastructure.graph.skill_loader import build_agent_prompt, load_skill_tools
@@ -27,11 +28,9 @@ import yaml
 
 logger = logging.getLogger(__name__)
 
-# app/infrastructure/prompts/system/  (two parents up from graph/, then prompts/system)
+# Both directories are siblings under app/infrastructure/ — one parent up from graph/
 _PROMPTS_DIR = Path(__file__).parents[1] / "prompts" / "system"
-
-# agents/  (repo root)
-_AGENTS_DIR = Path(__file__).parents[3] / "agents"
+_AGENTS_DIR  = Path(__file__).parents[1] / "agents"
 
 
 def _strip_frontmatter(text: str) -> tuple[dict, str]:
