@@ -68,6 +68,9 @@ class _FakeRepo:
     async def update_fields(self, finding_id, **fields):
         self.updated.setdefault(finding_id, {}).update(fields)
 
+    async def find_triaged_by_fingerprint(self, rule_id, cwe_id, exclude_id=None, limit=5):
+        return []
+
 
 class _FakeCtx:
     async def get_context(self, file_path, line_number, radius=40):

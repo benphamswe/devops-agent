@@ -25,8 +25,10 @@ import re
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import create_react_agent
+from app.infrastructure.graph.supervisor import SupervisorRouter, CONFIDENCE_THRESHOLD
 
 from app.shared.config import settings
+from app.shared.run_context import get_run_context
 from app.infrastructure.llm.factory import get_llm
 from app.infrastructure.graph.reflection import reflection_node, reflection_should_retry
 from app.infrastructure.graph.skill_loader import build_agent_prompt, load_skill_tools, load_system_prompt
@@ -320,12 +322,30 @@ async def router_node(state: AgentState) -> dict:
         return {"next": "analysis", "agent_queue": [], "reflection_retry_count": 0}
 
     # Multi-keyword — delegate to LLM supervisor
-    from app.infrastructure.graph.supervisor import SupervisorRouter
     supervisor = SupervisorRouter(get_llm())
-    agents = await supervisor.route(last_msg, history)
-    primary = agents[0]
-    queue = agents[1:] if len(agents) > 1 else []
-    logger.info("Router (LLM): primary=%r queue=%r", primary, queue)
+    route_result = await supervisor.route(last_msg, history)
+
+    if route_result.confidence < CONFIDENCE_THRESHOLD:
+        logger.info(
+            "Router (LLM): low confidence=%.2f — asking user to clarify",
+            route_result.confidence,
+        )
+        return {
+            "next": "analysis",
+            "agent_queue": [],
+            "reflection_retry_count": 0,
+            "messages": [HumanMessage(content=(
+                "Yêu cầu của bạn chưa đủ rõ để xác định hành động cụ thể. "
+                "Bạn có thể nói rõ hơn? Ví dụ: "
+                "'triage finding #5', 'tạo PR fix cho finding #3', "
+                "'approve finding #7 vì đã xác nhận là lỗi thật'."
+            ))],
+        }
+
+    primary = route_result.agents[0]
+    queue = route_result.agents[1:] if len(route_result.agents) > 1 else []
+    logger.info("Router (LLM): primary=%r queue=%r confidence=%.2f",
+                primary, queue, route_result.confidence)
     return {"next": primary, "agent_queue": queue, "reflection_retry_count": 0}
 
 
@@ -391,8 +411,9 @@ async def memory_save_node(state: AgentState, config: RunnableConfig) -> dict:
             return {}
         last_reply = ai_msgs[-1].content or ""
         repo = SqlAlchemyMemoryRepository()
-        user_id = state.get("user_id", "system")
-        thread_id = (config.get("configurable") or {}).get("thread_id", "unknown")
+        ctx = get_run_context(config)
+        user_id = ctx.get("user_id") or state.get("user_id", "system")
+        thread_id = ctx.get("thread_id") or "unknown"
 
         # Persist triage verdicts
         verdict_match = re.search(
@@ -487,6 +508,22 @@ async def analysis_node(state: AgentState, config) -> dict:
 
 async def remediation_node(state: AgentState, config) -> dict:
     logger.info("node=remediation")
+    handoff = state.get("triage_handoff")
+    if handoff:
+        verdict = handoff.get("verdict", "unknown")
+        confidence = handoff.get("confidence", "unknown")
+        finding_id = handoff.get("finding_id")
+        action = handoff.get("recommended_action", "human_review")
+        reasoning = handoff.get("reasoning", "")
+        context_msg = HumanMessage(content=(
+            f"[Kết quả triage từ bước trước]\n"
+            f"Finding ID: {finding_id} | Verdict: {verdict} | "
+            f"Confidence: {confidence} | Recommended action: {action}\n"
+            f"Reasoning: {reasoning}"
+        ))
+        patched = dict(state)
+        patched["messages"] = list(state.get("messages", [])) + [context_msg]
+        return await _call_subgraph(remediation_subgraph, patched, config)
     return await _call_subgraph(remediation_subgraph, state, config)
 
 
@@ -497,7 +534,31 @@ async def audit_node(state: AgentState, config) -> dict:
 
 async def triage_node(state: AgentState, config) -> dict:
     logger.info("node=triage")
-    return await _call_deep_subgraph(triage_subgraph, state, config)
+    result = await _call_deep_subgraph(triage_subgraph, state, config)
+    # Extract structured handoff from the tool_triage_finding ToolMessage result
+    # so remediation_node can read verdict/confidence without parsing the thread.
+    handoff = _extract_triage_handoff(result.get("messages", []))
+    if handoff:
+        logger.info("triage_node: handoff extracted finding_id=%s verdict=%s",
+                    handoff.get("finding_id"), handoff.get("verdict"))
+        result["triage_handoff"] = handoff
+    return result
+
+
+def _extract_triage_handoff(messages: list) -> dict | None:
+    """Scan ToolMessages for the last tool_triage_finding result and return it as a dict."""
+    import json as _json
+    for msg in reversed(messages):
+        if getattr(msg, "type", "") != "tool":
+            continue
+        content = getattr(msg, "content", "") or ""
+        try:
+            data = _json.loads(content)
+            if isinstance(data, dict) and "verdict" in data and "finding_id" in data:
+                return data
+        except (ValueError, TypeError):
+            continue
+    return None
 
 
 async def pentest_node(state: AgentState, config) -> dict:

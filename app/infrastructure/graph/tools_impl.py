@@ -16,6 +16,7 @@ from app.shared.config import settings
 from app.infrastructure.databases.engine import AsyncSessionLocal
 from app.domain.entities.finding import Finding
 from app.infrastructure.integrations import github_client as gh
+from app.infrastructure.graph.hitl import request_confirmation
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +188,6 @@ async def create_fix_pr(finding_id: int, requested_by: str = "agent") -> dict:
     - Dependency CVE (Trivy/Snyk): tự parse package + fixed version → update package.json
     - Code finding (Semgrep/CodeQL): dùng Gemini generate patch → tạo PR với diff
     """
-    from app.infrastructure.graph.hitl import request_confirmation
     logger.info("create_fix_pr id=%d requested_by=%r", finding_id, requested_by)
 
     # 1. Load finding first so we can surface a meaningful confirmation prompt.

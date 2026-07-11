@@ -6,19 +6,21 @@ Two context-engineering patterns layered on top of create_react_agent specialist
   TODO list  — tracks multi-step plan to resist context rot over long tool-call chains.
   Virtual FS — offloads large text (code, CVE research, finding dumps) out of messages.
 
+Uses ToolRuntime (langchain 1.x) so state and tool_call_id are accessed via a single
+`runtime` param instead of separate InjectedState / InjectedToolCallId annotations.
+
 Reference: https://github.com/langchain-ai/deep-agents-from-scratch
 """
 from __future__ import annotations
 
 import logging
-from typing import Annotated
 
 from langchain_core.messages import ToolMessage
-from langchain_core.tools import BaseTool, InjectedToolCallId, tool
-from langgraph.prebuilt import InjectedState
+from langchain_core.tools import BaseTool, tool
+from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
-from app.infrastructure.graph.state import AgentState, Todo
+from app.infrastructure.graph.state import Todo
 
 logger = logging.getLogger(__name__)
 
@@ -27,10 +29,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 @tool
-def write_todos(
-    todos: list[Todo],
-    tool_call_id: Annotated[str, InjectedToolCallId],
-) -> Command:
+def write_todos(todos: list[Todo], runtime: ToolRuntime) -> Command:
     """Create or update your TODO list to track progress through multi-step workflows.
 
     Call at the START of a complex task to plan all steps, then UPDATE status after
@@ -52,7 +51,7 @@ def write_todos(
             "messages": [
                 ToolMessage(
                     f"TODO list updated ({len(todos)} items)",
-                    tool_call_id=tool_call_id,
+                    tool_call_id=runtime.tool_call_id,
                 )
             ],
         }
@@ -60,19 +59,16 @@ def write_todos(
 
 
 @tool
-def read_todos(
-    state: Annotated[AgentState, InjectedState],
-    tool_call_id: Annotated[str, InjectedToolCallId],
-) -> Command:
+def read_todos(runtime: ToolRuntime) -> Command:
     """Read your current TODO list to recall your plan and check what is still pending."""
-    todos = state.get("todos") or []
+    todos = (runtime.state or {}).get("todos") or []
     if not todos:
         text = "No TODO list yet."
     else:
         lines = [f"{i}. [{t['status']}] {t['content']}" for i, t in enumerate(todos, 1)]
         text = "Current TODOs:\n" + "\n".join(lines)
     return Command(
-        update={"messages": [ToolMessage(text, tool_call_id=tool_call_id)]}
+        update={"messages": [ToolMessage(text, tool_call_id=runtime.tool_call_id)]}
     )
 
 
@@ -84,23 +80,18 @@ _MAX_LINES = 200
 
 
 @tool
-def ls_files(state: Annotated[AgentState, InjectedState]) -> list[str]:
+def ls_files(runtime: ToolRuntime) -> list[str]:
     """List all files stored in the virtual filesystem.
 
     Files persist across tool calls within the current Slack thread. Use the filesystem
     to store large text (code snippets, CVE research, finding lists) instead of keeping
     raw content in the message history — this prevents context bloat.
     """
-    return list((state.get("files") or {}).keys())
+    return list(((runtime.state or {}).get("files") or {}).keys())
 
 
 @tool
-def read_file(
-    file_path: str,
-    state: Annotated[AgentState, InjectedState],
-    offset: int = 0,
-    limit: int = _MAX_LINES,
-) -> str:
+def read_file(file_path: str, runtime: ToolRuntime, offset: int = 0, limit: int = _MAX_LINES) -> str:
     """Read a file from the virtual filesystem with an optional line window.
 
     Args:
@@ -108,7 +99,7 @@ def read_file(
         offset:    First line to read (0-indexed). Default 0.
         limit:     Maximum number of lines to return. Default 200.
     """
-    files = state.get("files") or {}
+    files = ((runtime.state or {}).get("files") or {})
     if file_path not in files:
         return f"Error: '{file_path}' not found. Available files: {list(files.keys())}"
     content = files[file_path]
@@ -123,12 +114,7 @@ def read_file(
 
 
 @tool
-def write_file(
-    file_path: str,
-    content: str,
-    state: Annotated[AgentState, InjectedState],
-    tool_call_id: Annotated[str, InjectedToolCallId],
-) -> Command:
+def write_file(file_path: str, content: str, runtime: ToolRuntime) -> Command:
     """Write text to the virtual filesystem.
 
     Use this to save large content (code context, CVE research notes, finding exports)
@@ -139,7 +125,7 @@ def write_file(
         file_path: Storage path, e.g. /research/CVE-2021-44228.txt
         content:   Full text to write. Overwrites the file if it already exists.
     """
-    files = dict(state.get("files") or {})
+    files = dict(((runtime.state or {}).get("files") or {}))
     files[file_path] = content
     return Command(
         update={
@@ -147,7 +133,7 @@ def write_file(
             "messages": [
                 ToolMessage(
                     f"Saved {len(content)} chars to {file_path}",
-                    tool_call_id=tool_call_id,
+                    tool_call_id=runtime.tool_call_id,
                 )
             ],
         }

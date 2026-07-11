@@ -15,11 +15,10 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Annotated
 
 from langchain_core.messages import ToolMessage
-from langchain_core.tools import BaseTool, InjectedToolCallId, tool
-from langgraph.prebuilt import InjectedState, create_react_agent
+from langchain_core.tools import BaseTool, tool
+from langgraph.prebuilt import ToolRuntime, create_react_agent
 from langgraph.types import Command
 
 from app.infrastructure.graph.state import AgentState
@@ -83,8 +82,7 @@ def create_task_tool(
     async def task(
         description: str,
         subagent_type: str,
-        state: Annotated[AgentState, InjectedState],
-        tool_call_id: Annotated[str, InjectedToolCallId],
+        runtime: ToolRuntime,
     ) -> Command:
         if subagent_type not in compiled:
             return Command(
@@ -92,7 +90,7 @@ def create_task_tool(
                     "messages": [
                         ToolMessage(
                             f"Unknown sub-agent '{subagent_type}'. Valid: {list(compiled.keys())}",
-                            tool_call_id=tool_call_id,
+                            tool_call_id=runtime.tool_call_id,
                         )
                     ]
                 }
@@ -100,10 +98,28 @@ def create_task_tool(
 
         sub_agent = compiled[subagent_type]
         logger.info("task: delegating to sub-agent '%s'", subagent_type)
+
+        # Pass the original user message as context (item 1) so the sub-agent
+        # understands the full intent, not just the decomposed sub-task.
+        state = runtime.state or {}
+        original_human = next(
+            (m for m in reversed(state.get("messages", []))
+             if getattr(m, "type", getattr(m, "role", "")) in ("human", "user")),
+            None,
+        )
+        if original_human:
+            original_text = getattr(original_human, "content", "") or ""
+            full_prompt = (
+                f"Yêu cầu gốc của người dùng:\n{original_text}\n\n"
+                f"Nhiệm vụ cụ thể của bạn:\n{description}"
+            )
+        else:
+            full_prompt = description
+
         try:
             result = await sub_agent.ainvoke(
                 {
-                    "messages": [{"role": "user", "content": description}],
+                    "messages": [{"role": "user", "content": full_prompt}],
                     "files": state.get("files") or {},
                 },
                 config={"recursion_limit": 20},
@@ -115,17 +131,15 @@ def create_task_tool(
                     "messages": [
                         ToolMessage(
                             f"Sub-agent error: {exc}",
-                            tool_call_id=tool_call_id,
+                            tool_call_id=runtime.tool_call_id,
                         )
                     ]
                 }
             )
 
         last_ai = next(
-            (
-                m for m in reversed(result.get("messages", []))
-                if getattr(m, "type", "") == "ai"
-            ),
+            (m for m in reversed(result.get("messages", []))
+             if getattr(m, "type", "") == "ai"),
             None,
         )
         response = (getattr(last_ai, "content", None) or "(no response)") if last_ai else "(no response)"
@@ -133,7 +147,7 @@ def create_task_tool(
         return Command(
             update={
                 "files": result.get("files") or {},
-                "messages": [ToolMessage(response, tool_call_id=tool_call_id)],
+                "messages": [ToolMessage(response, tool_call_id=runtime.tool_call_id)],
             }
         )
 

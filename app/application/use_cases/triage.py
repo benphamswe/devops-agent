@@ -63,8 +63,8 @@ class TriageFindingUseCase:
                     similar_count=0,
                 )
 
-            # Run code context, similar-finding retrieval, and deep CVE research
-            # in parallel to minimise latency.
+            # Run code context, similar-finding retrieval, fingerprint precedents,
+            # and deep CVE research in parallel to minimise latency.
             tasks: list = [
                 self._code_ctx.get_context(
                     finding.file_path,
@@ -72,6 +72,11 @@ class TriageFindingUseCase:
                     radius=settings.triage_code_context_lines,
                 ),
                 self._retriever.find_similar(finding, k=settings.similarity_top_k),
+                self._repo.find_triaged_by_fingerprint(
+                    finding.rule_id,
+                    finding.cwe_id,
+                    exclude_id=finding_id,
+                ),
             ]
             if self._deep_research is not None:
                 tasks.append(
@@ -82,9 +87,12 @@ class TriageFindingUseCase:
 
             ctx = results[0] if not isinstance(results[0], Exception) else None
             similars = results[1] if not isinstance(results[1], Exception) else []
+            fingerprint_verdicts = (
+                results[2] if not isinstance(results[2], Exception) else []
+            )
             cve_research: CVEResearchResultDTO | None = (
-                results[2]
-                if len(results) > 2 and not isinstance(results[2], Exception)
+                results[3]
+                if len(results) > 3 and not isinstance(results[3], Exception)
                 else None
             )
 
@@ -101,7 +109,7 @@ class TriageFindingUseCase:
                     similar_count=len(similars),
                 )
 
-            prompt = self._build_prompt(finding, ctx, similars, cve_research)
+            prompt = self._build_prompt(finding, ctx, similars, cve_research, fingerprint_verdicts)
             data = await self._llm.generate_json(prompt)
 
             verdict, confidence, action, reasoning = self._normalize(data)
@@ -172,6 +180,7 @@ class TriageFindingUseCase:
         ctx,
         similars,
         cve_research: "CVEResearchResultDTO | None" = None,
+        fingerprint_verdicts: list | None = None,
     ) -> str:
         """Build the Vietnamese triage prompt fed to the LLM."""
         location = finding.file_path or "không rõ"
@@ -214,6 +223,25 @@ class TriageFindingUseCase:
         else:
             precedent_block = "Không có finding tương tự nào trong quá khứ."
 
+        if fingerprint_verdicts:
+            fp_lines = []
+            for f in fingerprint_verdicts:
+                verdict_label = f.ai_triage_verdict or "chưa có"
+                reason_short = (f.ai_triage_reason or "")[:200]
+                fp_lines.append(
+                    f"- Finding #{f.id} (tool={f.tool}, severity={f.severity}): "
+                    f"verdict={verdict_label} | {reason_short}"
+                )
+            fingerprint_block = (
+                f"Precedent CHÍNH XÁC — cùng rule_id ({finding.rule_id})"
+                + (f" và CWE ({finding.cwe_id})" if finding.cwe_id else "")
+                + " đã được triage trước đây:\n"
+                + "\n".join(fp_lines)
+                + "\nHãy ưu tiên nhất quán với các precedent này trừ khi có lý do cụ thể."
+            )
+        else:
+            fingerprint_block = ""
+
         if cve_research is not None and cve_research.summary:
             patch_str = (
                 "có" if cve_research.patch_available
@@ -244,7 +272,8 @@ class TriageFindingUseCase:
             "Thông tin finding:\n"
             f"{finding_block}\n\n"
             f"{code_block}\n\n"
-            f"{precedent_block}\n\n"
+            + (f"{fingerprint_block}\n\n" if fingerprint_block else "")
+            + f"{precedent_block}\n\n"
             f"{cve_block}\n\n"
             "Hãy đánh giá, cân nhắc các yếu tố sau:\n"
             "- Đoạn mã có thực sự được gọi tới / có thể bị khai thác hay không "
