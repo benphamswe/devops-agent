@@ -8,6 +8,7 @@ import re
 from datetime import datetime, timezone
 
 import httpx
+import yaml
 
 from google import genai
 from sqlalchemy import func, select
@@ -390,7 +391,6 @@ async def _npm_same_major_fix(pkg_name: str, vulnerable_ver: str) -> str | None:
 def _parents_from_pnpm(content: str, pkg_name: str) -> list[str]:
     """Return package names that directly depend on pkg_name in a pnpm lockfile."""
     try:
-        import yaml
         data = yaml.safe_load(content)
     except Exception:
         return []

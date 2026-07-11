@@ -12,9 +12,17 @@ Flow:
   8. Return {output, charts_uploaded, error}
 """
 import asyncio
+import csv
 import io
 import logging
 from typing import Any
+
+from slack_sdk import WebClient
+from sqlalchemy import select
+
+from app.domain.entities.finding import Finding
+from app.infrastructure.databases.engine import AsyncSessionLocal
+from app.shared.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -29,13 +37,6 @@ matplotlib.use('Agg')
 
 async def _fetch_findings_csv() -> bytes:
     """Pull all findings from the DB and return as CSV bytes."""
-    import csv
-
-    from sqlalchemy import select
-
-    from app.infrastructure.databases.engine import AsyncSessionLocal
-    from app.domain.entities.finding import Finding
-
     async with AsyncSessionLocal() as db:
         rows = (await db.execute(
             select(
@@ -73,10 +74,6 @@ def _upload_to_slack(
     if not channel_id:
         logger.debug("e2b_sandbox: channel_id empty — skipping Slack upload for %s", filename)
         return
-    from slack_sdk import WebClient
-
-    from app.shared.config import settings
-
     client = WebClient(token=settings.slack_bot_token)
     kwargs: dict[str, Any] = {
         "channel": channel_id,
@@ -98,8 +95,6 @@ async def run_analysis_in_sandbox(
 
     Returns {output: str, charts_uploaded: int, error: str | None}.
     """
-    from app.shared.config import settings
-
     try:
         from e2b_code_interpreter import Sandbox
     except ImportError:

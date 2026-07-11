@@ -20,6 +20,8 @@ from typing import Optional
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from app.shared.config import settings
+
 logger = logging.getLogger(__name__)
 
 # Registry: provider name -> module path (same order = failover priority)
@@ -39,6 +41,26 @@ _REGISTRY: dict[str, str] = {
 
 _RETRY_COUNT = 3
 _RETRY_BACKOFF = 2  # seconds; doubles each attempt
+
+# Markers used to identify rate-limit / quota errors across all providers.
+_RATE_LIMIT_MARKERS = frozenset({
+    "429",
+    "ResourceExhausted",
+    "rate_limit_exceeded",
+    "Too Many Requests",
+    "RateLimitError",
+})
+
+
+def _is_rate_limit(exc: Exception) -> bool:
+    """Return True if exc signals a provider rate-limit or quota error.
+
+    Checks both the string representation of the exception and the exception
+    class name so it works across providers (Gemini ResourceExhausted, OpenAI
+    RateLimitError, HTTP 429 status strings, etc.).
+    """
+    text = str(exc) + type(exc).__name__
+    return any(marker in text for marker in _RATE_LIMIT_MARKERS)
 
 _SECURITY_SYSTEM_PROMPT = (
     "You are a security expert specializing in penetration testing and "
@@ -182,7 +204,13 @@ class LLMManager:
                 )
                 return text
             except Exception as e:
-                wait = _RETRY_BACKOFF ** attempt
+                # Rate-limit errors get a longer wait (60s, 120s) so the
+                # provider quota window can reset before the next attempt.
+                # Other errors use the standard exponential backoff.
+                if _is_rate_limit(e):
+                    wait = 60 * (attempt + 1)  # 60s first attempt, 120s second
+                else:
+                    wait = _RETRY_BACKOFF ** attempt
                 logger.warning(
                     "LLMManager: provider=%s attempt=%d/%d failed: %s — retry in %ds",
                     self._active_name, attempt + 1, _RETRY_COUNT, e, wait,
@@ -256,7 +284,6 @@ def get_manager() -> LLMManager:
     """Return the app-wide singleton LLMManager."""
     global _default_manager
     if _default_manager is None:
-        from app.shared.config import settings
         _default_manager = LLMManager()
         _default_manager.set_provider(settings.llm_provider)
     return _default_manager

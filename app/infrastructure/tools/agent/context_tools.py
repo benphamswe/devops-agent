@@ -21,6 +21,7 @@ from langgraph.prebuilt import ToolRuntime
 from langgraph.types import Command
 
 from app.infrastructure.graph.state import Todo
+from app.shared.run_context import get_run_context
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,8 @@ def write_todos(todos: list[Todo], runtime: ToolRuntime) -> Command:
         {"content": "Write verdict and recommendation",     "status": "pending"},
       ]
     """
+    ctx = get_run_context(runtime.config)
+    logger.debug("write_todos: user=%s", ctx.get("user_id", "?"))
     return Command(
         update={
             "todos": todos,
@@ -61,6 +64,8 @@ def write_todos(todos: list[Todo], runtime: ToolRuntime) -> Command:
 @tool
 def read_todos(runtime: ToolRuntime) -> Command:
     """Read your current TODO list to recall your plan and check what is still pending."""
+    ctx = get_run_context(runtime.config)
+    logger.debug("read_todos: user=%s", ctx.get("user_id", "?"))
     todos = (runtime.state or {}).get("todos") or []
     if not todos:
         text = "No TODO list yet."
@@ -87,6 +92,8 @@ def ls_files(runtime: ToolRuntime) -> list[str]:
     to store large text (code snippets, CVE research, finding lists) instead of keeping
     raw content in the message history — this prevents context bloat.
     """
+    ctx = get_run_context(runtime.config)
+    logger.debug("ls_files: user=%s", ctx.get("user_id", "?"))
     return list(((runtime.state or {}).get("files") or {}).keys())
 
 
@@ -99,6 +106,8 @@ def read_file(file_path: str, runtime: ToolRuntime, offset: int = 0, limit: int 
         offset:    First line to read (0-indexed). Default 0.
         limit:     Maximum number of lines to return. Default 200.
     """
+    ctx = get_run_context(runtime.config)
+    logger.debug("read_file: user=%s path=%s", ctx.get("user_id", "?"), file_path)
     files = ((runtime.state or {}).get("files") or {})
     if file_path not in files:
         return f"Error: '{file_path}' not found. Available files: {list(files.keys())}"
@@ -125,6 +134,8 @@ def write_file(file_path: str, content: str, runtime: ToolRuntime) -> Command:
         file_path: Storage path, e.g. /research/CVE-2021-44228.txt
         content:   Full text to write. Overwrites the file if it already exists.
     """
+    ctx = get_run_context(runtime.config)
+    logger.debug("write_file: user=%s path=%s", ctx.get("user_id", "?"), file_path)
     files = dict(((runtime.state or {}).get("files") or {}))
     files[file_path] = content
     return Command(
