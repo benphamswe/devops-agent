@@ -19,6 +19,7 @@ from app.infrastructure.embeddings.embedding_gateway import OpenAICompatEmbeddin
 from app.infrastructure.llm.gateway import LangChainLLMGateway
 from app.infrastructure.tools.research.web_research import LangChainWebResearchGateway
 from app.infrastructure.tools.research.deep_research import DeepResearchAdapter
+from app.infrastructure.repositories.cve_vector_gateway import PgVectorCveGateway
 from app.application.use_cases.correlation import CorrelateFindingsUseCase
 from app.application.use_cases.pentest import GetPentestStatusUseCase, StartPentestScanUseCase
 from app.application.use_cases.research import DeepCVEResearchUseCase, FetchUrlUseCase, SearchWebUseCase
@@ -39,16 +40,19 @@ _web_gateway = LangChainWebResearchGateway()
 _search_web = SearchWebUseCase(_web_gateway)
 _fetch_url = FetchUrlUseCase(_web_gateway)
 
-# Deep Research adapter — reuses the same web + LLM gateways, no extra cost.
+# Shared adapters (embeddings before deep-research so _cve_vector_gateway can reference it)
 _llm_gateway = LangChainLLMGateway()
-_deep_research_gateway = DeepResearchAdapter(_web_gateway, _llm_gateway)
+_embeddings = OpenAICompatEmbeddingGateway()
+
+# Deep Research adapter — local pgvector CVE lookup first, then web search.
+_cve_vector_gateway = PgVectorCveGateway(_embeddings)
+_deep_research_gateway = DeepResearchAdapter(_web_gateway, _llm_gateway, _cve_vector_gateway)
 _deep_cve_research = DeepCVEResearchUseCase(_deep_research_gateway)
 
 # Wire the agent-intelligence use cases over their adapters (one instance each).
 # Use cases depend only on ports; these are the concrete adapters injected here.
 _finding_repo = SqlAlchemyFindingRepository()
 _code_ctx = GitHubCodeContextGateway()
-_embeddings = OpenAICompatEmbeddingGateway()
 
 # RAG backend: pgvector when configured and an embedding provider is available,
 # otherwise the lexical retriever (which is also pgvector's runtime fallback).

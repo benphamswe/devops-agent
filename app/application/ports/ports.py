@@ -58,3 +58,13 @@ class DeepResearchGateway(ABC):
 
     @abstractmethod
     async def research_cve(self, query: str) -> CVEResearchResultDTO: ...
+
+
+class CveVectorGateway(ABC):
+    """Semantic CVE lookup backed by pgvector — local-first, no web call."""
+
+    @abstractmethod
+    async def search(self, query: str, k: int = 5) -> list[dict]: ...
+
+    @abstractmethod
+    def available(self) -> bool: ...

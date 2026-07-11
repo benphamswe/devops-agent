@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from langchain_core.messages import HumanMessage
 
@@ -17,6 +18,60 @@ REQUIRED_SIGNALS: dict[str, list[str]] = {
 
 # Minimum characters in the final AI response before it is considered "too short"
 MIN_RESPONSE_CHARS = 30
+
+_RUBRIC_TEMPLATE = (
+    Path(__file__).parent.parent / "prompts" / "evaluator" / "triage_rubric.md"
+).read_text(encoding="utf-8")
+
+# Lazy-initialized LLM gateway for rubric checks (avoids circular import at module load)
+_rubric_llm = None
+
+
+def _get_rubric_llm():
+    global _rubric_llm
+    if _rubric_llm is None:
+        from app.infrastructure.llm.gateway import LangChainLLMGateway
+        _rubric_llm = LangChainLLMGateway()
+    return _rubric_llm
+
+
+async def _rubric_check_triage(last_reply: str, state: dict) -> str | None:
+    """LLM-based rubric check for triage verdicts.
+
+    Extracts finding info from state messages, then asks the LLM whether the
+    triage reasoning is grounded in concrete evidence. Returns a correction
+    message string when the check fails, or None when it passes.
+    """
+    llm = _get_rubric_llm()
+    if not llm.available():
+        return None
+
+    # Extract finding context from message history (best-effort)
+    messages = state.get("messages", [])
+    finding_info = ""
+    for msg in reversed(messages):
+        content = getattr(msg, "content", "") or ""
+        if "rule_id" in content.lower() or "finding" in content.lower():
+            finding_info = content[:600]
+            break
+
+    try:
+        prompt = _RUBRIC_TEMPLATE.format(
+            finding_info=finding_info or "Không có thông tin finding.",
+            triage_verdict=last_reply[:800],
+        )
+        result = await llm.generate_json(prompt)
+        if not isinstance(result, dict):
+            return None
+        if result.get("rubric_pass") is False:
+            issues = result.get("issues", "Reasoning không dựa trên bằng chứng cụ thể.")
+            return (
+                f"Kết luận triage chưa đạt tiêu chuẩn chất lượng: {issues} "
+                "Vui lòng bổ sung bằng chứng cụ thể từ mã nguồn, precedent, hoặc CVE."
+            )
+    except Exception:
+        logger.debug("Rubric check failed (non-fatal)", exc_info=True)
+    return None
 
 
 async def reflection_node(state) -> dict:
@@ -81,6 +136,17 @@ async def reflection_node(state) -> dict:
             "reflection_retry_count": retry_count + 1,
             "next": agent_type,
         }
+
+    # Triage-specific: LLM rubric check — does reasoning follow from evidence?
+    if agent_type == "triage":
+        correction = await _rubric_check_triage(last_reply, state)
+        if correction:
+            logger.warning("Reflection: triage rubric FAIL — triggering self-correction")
+            return {
+                "messages": [HumanMessage(content=correction)],
+                "reflection_retry_count": retry_count + 1,
+                "next": agent_type,
+            }
 
     # Pass — no issues detected
     return {}
