@@ -12,3 +12,4 @@ dist/
 # Pentest reports
 pentest_reports/
 pentest_sample_report.html
+agents/__pycache__/

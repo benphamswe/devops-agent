@@ -194,21 +194,80 @@ agents/
 └── manager/         # Progress tracking
 ```
 
-Each agent folder contains: `agent.py`, `prompt.md`, `tools.py`, optional `graph.py`.
+Each agent folder contains: `SKILL.md`, `tools.py`, `examples/`.
 
 ## 7. Skills — `skills/`
 
-DeepAgents skill bundles. Each skill is a self-contained procedure with instructions,
-examples, and tools. Skills are invoked on demand by an agent.
+Reserved for future discrete sub-procedure skill bundles that agents invoke on demand
+(e.g. a `deep_research` skill any agent can pick up mid-task). Currently empty.
+Do NOT put specialist agent definitions here — those live in `agents/`.
+
+## 8. Agent Definitions — `agents/`
+
+One folder per specialist agent. Loaded at runtime by `infrastructure/graph/skill_loader.py`.
 
 ```
-skills/
-└── <skill-name>/
-    ├── SKILL.md        # Instructions the agent reads at runtime
-    ├── prompt.md       # System prompt fragment
-    ├── tools.py        # Skill-specific tools
-    └── examples/       # Few-shot examples
+agents/
+├── subagents.yaml         # Declarative config: description + tool list per agent
+└── <name>/
+    ├── SKILL.md           # Human-readable spec — YAML frontmatter (name, description, tools)
+    ├── tools.py           # TOOLS list — imports callable tools from infrastructure/graph/tools.py
+    └── examples/
+        └── 01_<topic>.md  # Few-shot conversation examples, appended to the system prompt
 ```
+
+## System Prompts — `infrastructure/prompts/system/`
+
+Loaded **once at startup**. Never at request time.
+
+```
+infrastructure/prompts/system/
+  agents.md        # Shared brand context prepended to every agent's system prompt
+  <name>.md        # LLM-facing system prompt for each specialist (analysis, triage, …)
+  supervisor.md    # System prompt for the LLM supervisor router
+```
+
+The separation between `agents/` and `infrastructure/prompts/system/` is deliberate:
+
+| What | Where | Loading |
+|---|---|---|
+| LLM system prompt (what the model reads) | `infrastructure/prompts/system/<name>.md` | Startup |
+| Shared brand context | `infrastructure/prompts/system/agents.md` | Startup |
+| Human-readable agent spec | `agents/<name>/SKILL.md` | Never (dev reference only) |
+| Tool set | `agents/<name>/tools.py` | Startup (graph wiring) |
+| Few-shot examples | `agents/<name>/examples/` | Startup (appended to prompt) |
+
+### How prompts are composed
+
+`infrastructure/graph/skill_loader.py` provides:
+- `build_agent_prompt(name)` — `agents.md` + `<name>.md` + `examples/*.md` (if present).
+  Call this in `graph.py` to build each specialist's system prompt at startup.
+- `load_system_prompt(name)` — just `infrastructure/prompts/system/<name>.md`, no shared prefix.
+  Used by `supervisor.py` which does not use the shared brand context.
+- `load_skill_tools(name)` — dynamically imports `agents/<name>/tools.py` and returns `TOOLS`.
+  Call this in `graph.py` instead of hardcoding tool sets.
+- `load_skill_meta(name)` — YAML frontmatter of `agents/<name>/SKILL.md` (introspection).
+- `load_subagents_config()` — parsed `agents/subagents.yaml`.
+
+Never hardcode agent system prompts as Python strings. Always load from `.md` files.
+
+### subagents.yaml
+
+The `tools` list documents which tools each agent uses. The actual runtime tool sets come
+from `agents/<name>/tools.py`. Keep both in sync when adding or removing a tool — they live
+in the same folder so the drift is easy to spot.
+
+### Adding a new specialist agent
+
+1. Add a block in `agents/subagents.yaml` (description + tools list).
+2. Write `infrastructure/prompts/system/<name>.md` (LLM system prompt: role, workflow, constraints).
+3. Write `agents/<name>/SKILL.md` (frontmatter + one-paragraph human spec).
+4. Write `agents/<name>/tools.py` (import tools from `infrastructure/graph/tools.py`, define `TOOLS`).
+5. Add `agents/<name>/examples/` with at least one example conversation.
+6. Add node and edges in `infrastructure/graph/graph.py` — prompts and tools load automatically
+   via `build_agent_prompt(name)` and `load_skill_tools(name)`.
+7. Register the keyword pattern in the regex router (`_classify_intent`) in `graph.py`.
+8. Add the agent name to `VALID_AGENTS` in `supervisor.py`.
 
 ## Dependency Rule
 
@@ -249,11 +308,14 @@ infrastructure  (engine imports domain/base; repositories import domain/entities
 | DeepAgents runtime | `infrastructure/deepagents/` |
 | A tool callable by the agent | `infrastructure/tools/<domain>/` |
 | LangGraph tool wrapper | `infrastructure/graph/tools.py` -> use case |
-| A prompt template | `infrastructure/prompts/` (as .md) |
+| An agent system prompt | `infrastructure/prompts/system/<name>.md` — loaded via `build_agent_prompt(name)` |
+| Shared agent context (language, emoji, constraints) | `infrastructure/prompts/system/agents.md` |
+| A non-agent prompt template (planner, evaluator) | `infrastructure/prompts/<type>/` (as .md) |
+| Agent human-readable spec + tool set + examples | `agents/<name>/` |
 | A scheduler/poller | `infrastructure/scheduler/` |
 | An HTTP controller | `interfaces/api/` |
 | A Slack command/event | `interfaces/slack/` |
-| A skill bundle (DeepAgents) | `skills/<skill-name>/` |
+| A discrete sub-procedure skill (future) | `skills/<skill-name>/` |
 | An agent role definition | `agents/<role>/` |
 | Config / env | `app/shared/config.py` |
 | Cross-cutting utility | `app/shared/` |
