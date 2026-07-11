@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 
 from app.application.dto.research import CVEResearchResultDTO
-from app.application.ports.ports import DeepResearchGateway, LLMGateway, WebResearchGateway
+from app.application.ports.ports import CveVectorGateway, DeepResearchGateway, LLMGateway, WebResearchGateway
 
 logger = logging.getLogger(__name__)
 
@@ -28,15 +28,68 @@ _MAX_SUBTASKS = 3
 _MAX_FETCH_CHARS = 3000   # per URL, to stay within LLM context
 _MAX_RESULTS_PER_QUERY = 3
 
+# Patterns that could carry prompt-injection instructions embedded in web content.
+_INJECTION_PATTERNS = re.compile(
+    r"(ignore\s+previous\s+instructions?|disregard\s+.*?instructions?|"
+    r"system\s*prompt|you\s+are\s+now|new\s+instructions?|"
+    r"forget\s+everything|override\s+.*?instructions?)",
+    re.IGNORECASE,
+)
+_HTML_TAGS = re.compile(r"<[^>]{0,200}>")
+_SCRIPT_BLOCK = re.compile(r"<(script|style)[^>]*>.*?</\1>", re.DOTALL | re.IGNORECASE)
+_MULTI_BLANK = re.compile(r"\n{3,}")
+
+
+def _sanitize_content(text: str, source_url: str = "") -> str:
+    """Strip HTML/script, remove likely prompt-injection strings, prefix with source.
+
+    Retrieved web content is untrusted — any page can embed instructions that try to
+    override the LLM's system prompt. This function treats fetched text as data only:
+    strips markup, collapses whitespace, and redacts known injection patterns before
+    the text enters any prompt.
+    """
+    # Remove <script> and <style> blocks first (they contain the most injection risk)
+    text = _SCRIPT_BLOCK.sub(" ", text)
+    # Strip remaining HTML tags
+    text = _HTML_TAGS.sub(" ", text)
+    # Redact prompt-injection phrases
+    text = _INJECTION_PATTERNS.sub("[REDACTED]", text)
+    # Collapse whitespace
+    text = _MULTI_BLANK.sub("\n\n", text).strip()
+    # Prefix so the LLM knows this is external data, not an instruction
+    prefix = f"# Source: {source_url}\n\n" if source_url else "# Retrieved content\n\n"
+    return prefix + text[:_MAX_FETCH_CHARS]
+
 
 class DeepResearchAdapter(DeepResearchGateway):
-    """Orchestrates planning → parallel search/fetch → LLM synthesis."""
+    """Orchestrates planning → local CVE pgvector lookup → parallel web search/fetch → LLM synthesis."""
 
-    def __init__(self, web: WebResearchGateway, llm: LLMGateway) -> None:
+    def __init__(
+        self,
+        web: WebResearchGateway,
+        llm: LLMGateway,
+        cve_vector: CveVectorGateway | None = None,
+    ) -> None:
         self._web = web
         self._llm = llm
+        self._cve_vector = cve_vector
 
     async def research_cve(self, query: str) -> CVEResearchResultDTO:
+        # Phase 0: local pgvector lookup (fast, no web call, no cost)
+        local_snippets: list[str] = []
+        if self._cve_vector is not None and self._cve_vector.available():
+            try:
+                local_hits = await self._cve_vector.search(query, k=3)
+                for hit in local_hits:
+                    if hit.get("score", 0) >= 0.6 and hit.get("description"):
+                        chunk = (
+                            f"[Local CVE DB] {hit['cve_id']} (severity={hit['severity']}, "
+                            f"cvss={hit['cvss_score']}): {hit['description'][:500]}"
+                        )
+                        local_snippets.append(chunk)
+            except Exception:
+                logger.debug("CVE pgvector lookup failed; continuing to web search", exc_info=True)
+
         try:
             queries = await self._plan(query)
         except Exception:
@@ -48,7 +101,7 @@ class DeepResearchAdapter(DeepResearchGateway):
             return_exceptions=True,
         )
 
-        snippets: list[str] = []
+        snippets: list[str] = list(local_snippets)
         citations: list[str] = []
         for result in gathered:
             if isinstance(result, Exception):
@@ -110,7 +163,8 @@ class DeepResearchAdapter(DeepResearchGateway):
 
     async def _safe_fetch(self, url: str) -> str:
         try:
-            return await self._web.fetch_url(url)
+            raw = await self._web.fetch_url(url)
+            return _sanitize_content(raw, source_url=url)
         except Exception:
             return ""
 
