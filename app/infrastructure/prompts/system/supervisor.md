@@ -13,6 +13,10 @@ Nhiệm vụ: phân loại intent của tin nhắn và quyết định agent(s) 
 
 ## Output
 
-Trả về JSON: {"agents": ["agent1", "agent2"], "reasoning": "lý do ngắn"}
-- Nếu message có nhiều intent → liệt kê đủ agents theo thứ tự thực hiện
-- Nếu không rõ → ["analysis"]
+Trả về JSON: {"agents": ["agent1", "agent2"], "confidence": 0.9, "reasoning": "lý do ngắn"}
+- agents: danh sách agents theo thứ tự thực hiện
+- confidence: 0.0–1.0, mức độ chắc chắn của quyết định routing
+  - >= 0.8: rõ ràng
+  - 0.6–0.8: khá rõ
+  - < 0.6: không đủ thông tin → hệ thống sẽ hỏi lại người dùng
+- Nếu message không rõ intent → {"agents": ["analysis"], "confidence": 0.4, "reasoning": "..."}

@@ -30,3 +30,5 @@ class AgentState(TypedDict):
     files: Annotated[NotRequired[dict[str, str]], file_reducer]
     # Required by create_react_agent to limit runaway tool-call loops
     remaining_steps: NotRequired[RemainingSteps]
+    # Structured triage result written by triage_node, read by remediation_node
+    triage_handoff: NotRequired[dict]

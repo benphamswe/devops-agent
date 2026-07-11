@@ -61,6 +61,30 @@ class SqlAlchemyFindingRepository:
                 db.expunge(f)
             return f
 
+    async def find_triaged_by_fingerprint(
+        self,
+        rule_id: str,
+        cwe_id: str | None,
+        exclude_id: int | None = None,
+        limit: int = 5,
+    ) -> list[Finding]:
+        """Return findings with the same rule_id (+ cwe_id when available) that already
+        have an ai_triage_verdict. Used to surface exact-match precedents before LLM triage."""
+        async with AsyncSessionLocal() as db:
+            q = select(Finding).where(
+                Finding.rule_id == rule_id,
+                Finding.ai_triage_verdict.is_not(None),
+            )
+            if cwe_id:
+                q = q.where(Finding.cwe_id == cwe_id)
+            if exclude_id is not None:
+                q = q.where(Finding.id != exclude_id)
+            q = q.order_by(Finding.triaged_at.desc()).limit(limit)
+            rows = list((await db.execute(q)).scalars().all())
+            for r in rows:
+                db.expunge(r)
+            return rows
+
     async def update_fields(self, finding_id: int, **fields) -> None:
         async with AsyncSessionLocal() as db:
             f = await db.get(Finding, finding_id)
