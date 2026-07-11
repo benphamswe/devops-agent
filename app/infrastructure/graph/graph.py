@@ -66,7 +66,9 @@ async def init_checkpointer() -> None:
     await checkpointer.setup()
     _checkpointer = checkpointer
 
-    store = AsyncPostgresStore.from_conn_string(conn_string)
+    store_pool = AsyncConnectionPool(conninfo=conn_string, max_size=5, open=False, kwargs={"autocommit": True})
+    await store_pool.open()
+    store = AsyncPostgresStore(store_pool)
     await store.setup()
     _store = store
 
