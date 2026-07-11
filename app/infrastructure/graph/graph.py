@@ -29,8 +29,15 @@ from langgraph.prebuilt import create_react_agent
 from app.shared.config import settings
 from app.infrastructure.llm.factory import get_llm
 from app.infrastructure.graph.reflection import reflection_node, reflection_should_retry
-from app.infrastructure.graph.skill_loader import build_agent_prompt, load_skill_tools
+from app.infrastructure.graph.skill_loader import build_agent_prompt, load_skill_tools, load_system_prompt
 from app.infrastructure.graph.state import AgentState
+from app.infrastructure.tools.agent.context_tools import DEEP_AGENT_TOOLS
+from app.infrastructure.graph.sub_agents import create_task_tool
+from app.infrastructure.graph.tools import (
+    tool_deep_research_cve,
+    tool_search_web,
+    tool_fetch_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -147,44 +154,88 @@ def _intent_from_recent_history(history: list) -> str | None:
 
 # ---------------------------------------------------------------------------
 # Specialist subgraphs (ReAct agents)
+#
+# Deep-agent pattern applied to three research-heavy specialists:
+#   triage, analysis, data_analysis
+#
+# Each gets:
+#   - DEEP_AGENT_TOOLS: write_todos, read_todos, ls_files, read_file, write_file
+#   - state_schema=AgentState so InjectedState tools can read/write todos + files
+#
+# triage also gets a `task` tool that delegates CVE research to a clean sub-agent.
+#
+# Action-focused specialists (audit, remediation, pentest) are kept lean —
+# they perform one targeted action, not multi-step research workflows.
 # ---------------------------------------------------------------------------
 
-analysis_subgraph = create_react_agent(
-    model=get_llm(),
-    tools=ANALYSIS_TOOLS,
-    prompt=_ANALYSIS_PROMPT,
+_llm = get_llm()
+
+# CVE research sub-agent prompt — loaded from infrastructure/prompts/system/
+_CVE_RESEARCH_PROMPT = load_system_prompt("cve_researcher")
+
+from app.infrastructure.graph.tools import (
+    tool_deep_research_cve,
+    tool_search_web,
+    tool_fetch_url,
 )
 
+_triage_task_tool = create_task_tool(
+    sub_agent_specs=[
+        {
+            "name": "cve-researcher",
+            "description": (
+                "Nghiên cứu sâu một CVE/CWE/lỗ hổng bảo mật: CVSS, phiên bản bị ảnh hưởng, "
+                "patch, PoC/exploit, khuyến nghị xử lý. Chỉ giao MỘT chủ đề mỗi lần."
+            ),
+            "prompt": _CVE_RESEARCH_PROMPT,
+            "tools": ["tool_deep_research_cve", "tool_search_web", "tool_fetch_url"],
+        }
+    ],
+    shared_tools=[tool_deep_research_cve, tool_search_web, tool_fetch_url],
+    model=_llm,
+)
+
+# Triage — deep agent: TODO tracking + filesystem + CVE research sub-agent
+triage_subgraph = create_react_agent(
+    model=_llm,
+    tools=TRIAGE_TOOLS + DEEP_AGENT_TOOLS + [_triage_task_tool],
+    prompt=_TRIAGE_PROMPT,
+    state_schema=AgentState,
+)
+
+# Analysis — deep agent: TODO tracking + filesystem for large result sets
+analysis_subgraph = create_react_agent(
+    model=_llm,
+    tools=ANALYSIS_TOOLS + DEEP_AGENT_TOOLS,
+    prompt=_ANALYSIS_PROMPT,
+    state_schema=AgentState,
+)
+
+# Data analysis — deep agent: TODO tracking + filesystem for intermediate results
+data_analysis_subgraph = create_react_agent(
+    model=_llm,
+    tools=DATA_ANALYSIS_TOOLS + DEEP_AGENT_TOOLS,
+    prompt=_DATA_ANALYSIS_PROMPT,
+    state_schema=AgentState,
+)
+
+# Action-focused specialists — no deep agent tools needed
 remediation_subgraph = create_react_agent(
-    model=get_llm(),
+    model=_llm,
     tools=REMEDIATION_TOOLS,
     prompt=_REMEDIATION_PROMPT,
-
 )
 
 audit_subgraph = create_react_agent(
-    model=get_llm(),
+    model=_llm,
     tools=AUDIT_TOOLS,
     prompt=_AUDIT_PROMPT,
-
-)
-
-triage_subgraph = create_react_agent(
-    model=get_llm(),
-    tools=TRIAGE_TOOLS,
-    prompt=_TRIAGE_PROMPT,
 )
 
 pentest_subgraph = create_react_agent(
-    model=get_llm(),
+    model=_llm,
     tools=PENTEST_TOOLS,
     prompt=_PENTEST_PROMPT,
-)
-
-data_analysis_subgraph = create_react_agent(
-    model=get_llm(),
-    tools=DATA_ANALYSIS_TOOLS,
-    prompt=_DATA_ANALYSIS_PROMPT,
 )
 
 # ---------------------------------------------------------------------------
@@ -378,13 +429,19 @@ async def memory_save_node(state: AgentState, config: RunnableConfig) -> dict:
 # Supervisor graph
 # ---------------------------------------------------------------------------
 
-# ReAct loop budget per specialist. A focused query needs only a few cycles
-# (e.g. list/get + at most one web search + one fetch + answer). Capping here makes
-# a runaway tool loop fail fast instead of burning the default 25 steps.
-_SUBGRAPH_RECURSION_LIMIT = 15
+# ReAct loop budget per specialist.
+# Simple action agents (audit, remediation, pentest): one targeted action, few steps.
+# Deep agents (triage, analysis): multi-step research + sub-agent + todo tracking.
+_SUBGRAPH_RECURSION_LIMIT      = 15
+_DEEP_SUBGRAPH_RECURSION_LIMIT = 40
 
 
-# Wrapper nodes — subgraphs use MessagesState internally; parent uses AgentState
+# Wrapper nodes
+#
+# _call_subgraph      — basic: passes only messages (audit, remediation, pentest)
+# _call_deep_subgraph — deep:  passes todos + files, merges them back
+#                       (triage, analysis, data_analysis)
+
 async def _call_subgraph(subgraph, state: AgentState, config) -> dict:
     name = getattr(subgraph, "name", subgraph.__class__.__name__)
     logger.info("subgraph start name=%s", name)
@@ -395,9 +452,37 @@ async def _call_subgraph(subgraph, state: AgentState, config) -> dict:
     return {"messages": result["messages"]}
 
 
+async def _call_deep_subgraph(subgraph, state: AgentState, config) -> dict:
+    """Like _call_subgraph but passes todos/files into the specialist and merges them back.
+
+    Used for specialists that carry DEEP_AGENT_TOOLS (triage, analysis, data_analysis).
+    The subgraph's state_schema=AgentState so InjectedState tools can read/write these fields.
+    """
+    name = getattr(subgraph, "name", subgraph.__class__.__name__)
+    logger.info("subgraph start name=%s (deep)", name)
+    cfg = dict(config or {})
+    cfg["recursion_limit"] = _DEEP_SUBGRAPH_RECURSION_LIMIT
+    result = await subgraph.ainvoke(
+        {
+            "messages": state["messages"],
+            "todos": state.get("todos"),
+            "files": state.get("files"),
+        },
+        config=cfg,
+    )
+    logger.info("subgraph done name=%s (deep)", name)
+    update: dict = {"messages": result["messages"]}
+    # Only propagate fields actually populated by the subgraph
+    if result.get("todos") is not None:
+        update["todos"] = result["todos"]
+    if result.get("files") is not None:
+        update["files"] = result["files"]
+    return update
+
+
 async def analysis_node(state: AgentState, config) -> dict:
     logger.info("node=analysis")
-    return await _call_subgraph(analysis_subgraph, state, config)
+    return await _call_deep_subgraph(analysis_subgraph, state, config)
 
 
 async def remediation_node(state: AgentState, config) -> dict:
@@ -412,7 +497,7 @@ async def audit_node(state: AgentState, config) -> dict:
 
 async def triage_node(state: AgentState, config) -> dict:
     logger.info("node=triage")
-    return await _call_subgraph(triage_subgraph, state, config)
+    return await _call_deep_subgraph(triage_subgraph, state, config)
 
 
 async def pentest_node(state: AgentState, config) -> dict:
@@ -422,7 +507,7 @@ async def pentest_node(state: AgentState, config) -> dict:
 
 async def data_analysis_node(state: AgentState, config) -> dict:
     logger.info("node=data_analysis")
-    return await _call_subgraph(data_analysis_subgraph, state, config)
+    return await _call_deep_subgraph(data_analysis_subgraph, state, config)
 
 
 _checkpointer = None

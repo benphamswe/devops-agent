@@ -10,6 +10,7 @@ Visual architecture overview (HTML, dark/light theme): `docs/arch-overview.html`
 
 @.claude/rules/ai-agent-architecture.md
 @.claude/rules/conventions.md
+@.claude/rules/imports.md
 @.claude/rules/local-dev.md
 @.claude/rules/testing.md
 @.claude/rules/live-verify.md
