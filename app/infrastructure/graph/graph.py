@@ -28,7 +28,7 @@ from langgraph.prebuilt import create_react_agent
 
 from app.shared.config import settings
 from app.infrastructure.llm.factory import get_llm
-from app.infrastructure.graph.tools import ANALYSIS_TOOLS, AUDIT_TOOLS, PENTEST_TOOLS, REMEDIATION_TOOLS, TRIAGE_TOOLS
+from app.infrastructure.graph.tools import ANALYSIS_TOOLS, AUDIT_TOOLS, DATA_ANALYSIS_TOOLS, PENTEST_TOOLS, REMEDIATION_TOOLS, TRIAGE_TOOLS
 from app.infrastructure.graph.reflection import reflection_node, reflection_should_retry
 from app.infrastructure.graph.state import AgentState
 
@@ -120,6 +120,40 @@ QUY TẮC BẮT BUỘC:
 
 - Trả lời bằng tiếng Việt, dùng emoji Slack (🔴 critical · 🟠 high · 🟡 medium · 🟢 low)"""
 
+_DATA_ANALYSIS_PROMPT = """Bạn là Data Analysis Agent — chuyên gia phân tích dữ liệu bảo mật và tạo biểu đồ trực quan.
+
+Nhiệm vụ: phân tích xu hướng lỗ hổng, tạo biểu đồ, và gửi kết quả lên Slack.
+
+QUY TRÌNH (3 bước):
+1. Gọi tool_get_stats() để hiểu tổng quan dữ liệu
+2. Gọi tool_run_data_analysis(code) với code Python phân tích + vẽ biểu đồ:
+   - Dữ liệu có sẵn tại /data/findings.csv (pandas DataFrame)
+   - Lưu biểu đồ vào /charts/<tên>.png — tool tự upload lên Slack
+   - Dùng matplotlib/seaborn, backend 'Agg' đã được set sẵn
+3. Trình bày kết quả phân tích bằng text, kèm biểu đồ đã upload
+
+VÍ DỤ CODE:
+  import pandas as pd
+  import matplotlib.pyplot as plt
+  import seaborn as sns
+  df = pd.read_csv('/data/findings.csv')
+  sns.countplot(data=df, x='severity', order=['critical','high','medium','low','info'])
+  plt.title('Severity Breakdown')
+  plt.tight_layout()
+  plt.savefig('/charts/severity.png')
+
+CÁC DẠNG PHÂN TÍCH PHỔ BIẾN:
+- "phân bổ severity" → countplot severity
+- "trend theo thời gian" → line chart created_at theo tuần/tháng
+- "breakdown theo tool" → pie/bar chart theo cột tool (Trivy, Semgrep, pentest...)
+- "top file lỗi nhiều nhất" → bar chart file_path count
+- "tỷ lệ xử lý" → pie chart status (pending/approved/revoked)
+
+QUY TẮC:
+- GỌI tool_run_data_analysis ĐÚNG MỘT LẦN — không gọi lại dù lỗi nhỏ
+- Sau khi có kết quả, trình bày insights bằng tiếng Việt
+- Chỉ phân tích. KHÔNG approve/revoke/tạo PR/scan."""
+
 _TRIAGE_PROMPT = """Bạn là Triage Agent — chuyên gia phân loại lỗ hổng (true positive / false positive).
 
 Nhiệm vụ: đánh giá finding có phải vấn đề thật sự hay báo động giả, và gom nhóm lỗi trùng lặp.
@@ -160,6 +194,12 @@ _PENTEST_KW = re.compile(
     r"chạy\s*scan|bắt\s*đầu\s*scan|scan\s*target|scan.*http)",
     re.IGNORECASE | re.UNICODE,
 )
+_DATA_ANALYSIS_KW = re.compile(
+    r"(biểu\s*đồ|chart|plot|vẽ|visuali|phân\s*tích\s*dữ\s*liệu|data\s*anal|"
+    r"trend|xu\s*hướng|thống\s*kê\s*chi\s*tiết|breakdown|heatmap|histogram|"
+    r"top.*lỗi|lỗi.*nhiều\s*nhất|tỷ\s*lệ.*xử\s*lý|theo\s*thời\s*gian)",
+    re.IGNORECASE | re.UNICODE,
+)
 # Short affirmations — route based on conversation history instead of keyword matching
 _AFFIRMATION = re.compile(
     r"^(confirm|yes|ok|được|đồng\s*ý|xác\s*nhận|ừ|oke|sure|có|tiến\s*hành|làm\s*đi|đi\s*thôi|go|proceed|tiếp tục)\s*[!.]*$",
@@ -180,7 +220,11 @@ def _classify_intent(text: str, history: list | None = None) -> str:
                 return "triage"
             if _PENTEST_KW.search(content):
                 return "pentest"
+            if _DATA_ANALYSIS_KW.search(content):
+                return "data_analysis"
 
+    if _DATA_ANALYSIS_KW.search(text):
+        return "data_analysis"
     if _PENTEST_KW.search(text):
         return "pentest"
     if _REMEDIATION_KW.search(text):
@@ -211,6 +255,8 @@ def _intent_from_recent_history(history: list) -> str | None:
             return "triage"
         if _PENTEST_KW.search(content):
             return "pentest"
+        if _DATA_ANALYSIS_KW.search(content):
+            return "data_analysis"
     return None
 
 # ---------------------------------------------------------------------------
@@ -247,6 +293,12 @@ pentest_subgraph = create_react_agent(
     model=get_llm(),
     tools=PENTEST_TOOLS,
     prompt=_PENTEST_PROMPT,
+)
+
+data_analysis_subgraph = create_react_agent(
+    model=get_llm(),
+    tools=DATA_ANALYSIS_TOOLS,
+    prompt=_DATA_ANALYSIS_PROMPT,
 )
 
 # ---------------------------------------------------------------------------
@@ -312,6 +364,7 @@ async def router_node(state: AgentState) -> dict:
         bool(_AUDIT_KW.search(last_msg)),
         bool(_TRIAGE_KW.search(last_msg)),
         bool(_PENTEST_KW.search(last_msg)),
+        bool(_DATA_ANALYSIS_KW.search(last_msg)),
     ])
 
     if is_affirmation or matches == 1:
@@ -481,6 +534,11 @@ async def pentest_node(state: AgentState, config) -> dict:
     return await _call_subgraph(pentest_subgraph, state, config)
 
 
+async def data_analysis_node(state: AgentState, config) -> dict:
+    logger.info("node=data_analysis")
+    return await _call_subgraph(data_analysis_subgraph, state, config)
+
+
 _checkpointer = None
 
 
@@ -508,6 +566,7 @@ def _build(checkpointer) -> object:
     workflow.add_node("audit", audit_node)
     workflow.add_node("triage", triage_node)
     workflow.add_node("pentest", pentest_node)
+    workflow.add_node("data_analysis", data_analysis_node)
     workflow.add_node("reflection", reflection_node)
     workflow.add_node("drain_queue", drain_queue_node)
     workflow.add_node("memory_save", memory_save_node)
@@ -524,6 +583,7 @@ def _build(checkpointer) -> object:
             "audit": "audit",
             "triage": "triage",
             "pentest": "pentest",
+            "data_analysis": "data_analysis",
         },
     )
 
@@ -534,6 +594,7 @@ def _build(checkpointer) -> object:
     workflow.add_edge("audit", "reflection")
     workflow.add_edge("triage", "reflection")
     workflow.add_edge("pentest", "reflection")
+    workflow.add_edge("data_analysis", "reflection")
 
     workflow.add_conditional_edges(
         "reflection",
@@ -544,6 +605,7 @@ def _build(checkpointer) -> object:
             "audit": "audit",
             "triage": "triage",
             "pentest": "pentest",
+            "data_analysis": "data_analysis",
             "continue": "drain_queue",
         },
     )
@@ -558,6 +620,7 @@ def _build(checkpointer) -> object:
             "audit": "audit",
             "triage": "triage",
             "pentest": "pentest",
+            "data_analysis": "data_analysis",
             "__end__": "memory_save",
         },
     )

@@ -152,7 +152,10 @@ def register_events(app: AsyncApp):
                         user_id, thread_id, pending_interrupt_msg[:60] if pending_interrupt_msg else "",
                     )
                     try:
-                        reply = await agent.run(text, user_id=user_id, thread_id=thread_id)
+                        reply = await agent.run(
+                            text, user_id=user_id, thread_id=thread_id,
+                            channel_id=event["channel"], thread_ts=root_ts,
+                        )
                     except GraphInterrupt as exc:
                         interrupt_val = exc.args[0][0].value if exc.args and exc.args[0] else {}
                         reply = interrupt_val.get("message", "Xác nhận tiếp tục?") + \
@@ -160,7 +163,10 @@ def register_events(app: AsyncApp):
             else:
                 logger.info("message user=%s thread=%s text=%.120r", user_id, thread_id, text)
                 try:
-                    reply = await agent.run(text, user_id=user_id, thread_id=thread_id)
+                    reply = await agent.run(
+                        text, user_id=user_id, thread_id=thread_id,
+                        channel_id=event["channel"], thread_ts=root_ts,
+                    )
                 except GraphInterrupt as exc:
                     interrupt_val = exc.args[0][0].value if exc.args and exc.args[0] else {}
                     reply = interrupt_val.get("message", "Xác nhận tiếp tục?") + \

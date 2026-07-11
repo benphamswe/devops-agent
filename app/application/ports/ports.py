@@ -6,7 +6,7 @@ cases reach out to LLM, embedding, web, and source-control services.
 """
 from abc import ABC, abstractmethod
 
-from app.application.dto.research import SearchResultDTO
+from app.application.dto.research import CVEResearchResultDTO, SearchResultDTO
 from app.application.dto.code_context import CodeContextDTO
 
 
@@ -51,3 +51,10 @@ class EmbeddingGateway(ABC):
 
     @abstractmethod
     def available(self) -> bool: ...
+
+
+class DeepResearchGateway(ABC):
+    """Multi-step web research: plan → parallel search/fetch → synthesize."""
+
+    @abstractmethod
+    async def research_cve(self, query: str) -> CVEResearchResultDTO: ...

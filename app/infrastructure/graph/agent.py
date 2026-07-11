@@ -20,7 +20,14 @@ _RETRY_DELAY = 60  # seconds — Gemini free tier asks to retry after ~57s
 
 
 class DevSecAgent:
-    async def run(self, user_message: str, user_id: str = "unknown", thread_id: str | None = None) -> str:
+    async def run(
+        self,
+        user_message: str,
+        user_id: str = "unknown",
+        thread_id: str | None = None,
+        channel_id: str = "",
+        thread_ts: str | None = None,
+    ) -> str:
         # Guardrail layer 4 — injection check before entering the graph
         is_safe, reason = injection_guard.check(user_message)
         if not is_safe:
@@ -32,7 +39,12 @@ class DevSecAgent:
         effective_thread = thread_id or f"dm:{user_id}"
         logger.info("run user=%s thread=%s text=%.120r", user_id, effective_thread, user_message)
 
-        config = RunnableConfig(configurable={"thread_id": effective_thread, "user_id": user_id})
+        config = RunnableConfig(configurable={
+            "thread_id": effective_thread,
+            "user_id": user_id,
+            "channel_id": channel_id,
+            "thread_ts": thread_ts,
+        })
 
         for attempt in range(_MAX_RETRIES):
             try:
@@ -91,7 +103,12 @@ class DevSecAgent:
         return "❌ Không thể xử lý sau nhiều lần thử."
 
     async def run_stream(
-        self, user_message: str, user_id: str = "unknown", thread_id: str | None = None
+        self,
+        user_message: str,
+        user_id: str = "unknown",
+        thread_id: str | None = None,
+        channel_id: str = "",
+        thread_ts: str | None = None,
     ) -> AsyncIterator[str]:
         """Stream the agent's answer as incremental text deltas.
 
@@ -114,9 +131,12 @@ class DevSecAgent:
             "user_id": user_id,
             "next": "",
         }
-        config = RunnableConfig(
-            configurable={"thread_id": effective_thread, "user_id": user_id}
-        )
+        config = RunnableConfig(configurable={
+            "thread_id": effective_thread,
+            "user_id": user_id,
+            "channel_id": channel_id,
+            "thread_ts": thread_ts,
+        })
 
         for attempt in range(_MAX_RETRIES):
             emitted = False

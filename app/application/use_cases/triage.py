@@ -12,14 +12,17 @@ docs/spec/triage.md for the full specification.
 This use case depends only on the application ports (FindingRepository,
 CodeContextGateway, LLMGateway, FindingRetriever); concrete adapters are injected.
 """
+import asyncio
 from datetime import datetime, timezone
 
 from app.shared.config import settings
+from app.application.dto.research import CVEResearchResultDTO
 from app.application.dto.triage import TriageResultDTO
 from app.infrastructure.repositories.finding_repository import SqlAlchemyFindingRepository
 from app.infrastructure.repositories.finding_retriever import LexicalFindingRetriever
 from app.application.ports.ports import (
     CodeContextGateway,
+    DeepResearchGateway,
     LLMGateway,
 )
 
@@ -39,11 +42,13 @@ class TriageFindingUseCase:
         code_ctx: CodeContextGateway,
         llm: LLMGateway,
         retriever: LexicalFindingRetriever,
+        deep_research: DeepResearchGateway | None = None,
     ) -> None:
         self._repo = repo
         self._code_ctx = code_ctx
         self._llm = llm
         self._retriever = retriever
+        self._deep_research = deep_research
 
     async def execute(self, finding_id: int) -> TriageResultDTO:
         try:
@@ -58,13 +63,29 @@ class TriageFindingUseCase:
                     similar_count=0,
                 )
 
-            ctx = await self._code_ctx.get_context(
-                finding.file_path,
-                finding.line_number,
-                radius=settings.triage_code_context_lines,
-            )
-            similars = await self._retriever.find_similar(
-                finding, k=settings.similarity_top_k
+            # Run code context, similar-finding retrieval, and deep CVE research
+            # in parallel to minimise latency.
+            tasks: list = [
+                self._code_ctx.get_context(
+                    finding.file_path,
+                    finding.line_number,
+                    radius=settings.triage_code_context_lines,
+                ),
+                self._retriever.find_similar(finding, k=settings.similarity_top_k),
+            ]
+            if self._deep_research is not None:
+                tasks.append(
+                    self._deep_research.research_cve(_make_research_query(finding))
+                )
+
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+
+            ctx = results[0] if not isinstance(results[0], Exception) else None
+            similars = results[1] if not isinstance(results[1], Exception) else []
+            cve_research: CVEResearchResultDTO | None = (
+                results[2]
+                if len(results) > 2 and not isinstance(results[2], Exception)
+                else None
             )
 
             if not self._llm.available():
@@ -80,7 +101,7 @@ class TriageFindingUseCase:
                     similar_count=len(similars),
                 )
 
-            prompt = self._build_prompt(finding, ctx, similars)
+            prompt = self._build_prompt(finding, ctx, similars, cve_research)
             data = await self._llm.generate_json(prompt)
 
             verdict, confidence, action, reasoning = self._normalize(data)
@@ -145,7 +166,13 @@ class TriageFindingUseCase:
 
         return verdict, confidence, action, reasoning
 
-    def _build_prompt(self, finding, ctx, similars) -> str:
+    def _build_prompt(
+        self,
+        finding,
+        ctx,
+        similars,
+        cve_research: "CVEResearchResultDTO | None" = None,
+    ) -> str:
         """Build the Vietnamese triage prompt fed to the LLM."""
         location = finding.file_path or "không rõ"
         if finding.line_number is not None:
@@ -187,6 +214,29 @@ class TriageFindingUseCase:
         else:
             precedent_block = "Không có finding tương tự nào trong quá khứ."
 
+        if cve_research is not None and cve_research.summary:
+            patch_str = (
+                "có" if cve_research.patch_available
+                else "chưa có" if cve_research.patch_available is False
+                else "không rõ"
+            )
+            poc_str = (
+                "có" if cve_research.poc_available
+                else "chưa có" if cve_research.poc_available is False
+                else "không rõ"
+            )
+            cve_block = (
+                "Thông tin nghiên cứu CVE/advisory từ web:\n"
+                f"- Tóm tắt: {cve_research.summary}\n"
+                f"- Patch: {patch_str}"
+                + (f" (fix version: {cve_research.fix_version})" if cve_research.fix_version else "")
+                + f"\n- PoC/Exploit công khai: {poc_str}"
+                + (f"\n- CVSS: {cve_research.cvss_score}" if cve_research.cvss_score is not None else "")
+                + (f"\n- Phiên bản bị ảnh hưởng: {cve_research.affected_versions}" if cve_research.affected_versions else "")
+            )
+        else:
+            cve_block = "Không có thông tin CVE/advisory bổ sung từ web."
+
         return (
             "Bạn là chuyên gia bảo mật ứng dụng đang phân loại một cảnh báo bảo mật "
             "(security finding) để xác định đây là vấn đề thật sự (true positive) hay "
@@ -195,11 +245,13 @@ class TriageFindingUseCase:
             f"{finding_block}\n\n"
             f"{code_block}\n\n"
             f"{precedent_block}\n\n"
+            f"{cve_block}\n\n"
             "Hãy đánh giá, cân nhắc các yếu tố sau:\n"
             "- Đoạn mã có thực sự được gọi tới / có thể bị khai thác hay không "
             "(reachable / exploitable).\n"
             "- Đây có phải là mã test, fixture, hay dữ liệu mẫu hay không.\n"
-            "- Các finding tương tự trước đây đã được xử lý như thế nào.\n\n"
+            "- Các finding tương tự trước đây đã được xử lý như thế nào.\n"
+            "- Patch và PoC có sẵn hay không (dựa trên thông tin CVE/advisory).\n\n"
             "Trả về DUY NHẤT một đối tượng JSON hợp lệ (không kèm giải thích bên "
             "ngoài JSON), theo đúng cấu trúc:\n"
             "{\n"
@@ -209,3 +261,17 @@ class TriageFindingUseCase:
             '  "recommended_action": "approve | revoke | human_review"\n'
             "}"
         )
+
+
+def _make_research_query(finding) -> str:
+    """Build a concise research query from a finding's identifiers."""
+    parts: list[str] = []
+    if finding.rule_id:
+        parts.append(finding.rule_id)
+    if finding.cwe_id:
+        parts.append(finding.cwe_id)
+    if finding.message:
+        parts.append(finding.message[:120])
+    if finding.tool:
+        parts.append(finding.tool)
+    return " ".join(parts)

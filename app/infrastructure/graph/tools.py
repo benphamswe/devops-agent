@@ -6,6 +6,7 @@ RunnableConfig.configurable (set when invoking the graph).
 """
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
+from app.infrastructure.tools.analysis.e2b_sandbox import run_analysis_in_sandbox
 
 from app.shared.config import settings
 from app.infrastructure.repositories.finding_repository import SqlAlchemyFindingRepository
@@ -17,9 +18,10 @@ from app.infrastructure.integrations.code_context import GitHubCodeContextGatewa
 from app.infrastructure.embeddings.embedding_gateway import OpenAICompatEmbeddingGateway
 from app.infrastructure.llm.gateway import LangChainLLMGateway
 from app.infrastructure.tools.research.web_research import LangChainWebResearchGateway
+from app.infrastructure.tools.research.deep_research import DeepResearchAdapter
 from app.application.use_cases.correlation import CorrelateFindingsUseCase
 from app.application.use_cases.pentest import GetPentestStatusUseCase, StartPentestScanUseCase
-from app.application.use_cases.research import FetchUrlUseCase, SearchWebUseCase
+from app.application.use_cases.research import DeepCVEResearchUseCase, FetchUrlUseCase, SearchWebUseCase
 from app.application.use_cases.retrieval import FindSimilarFindingsUseCase
 from app.application.use_cases.triage import TriageFindingUseCase
 from app.application.use_cases.verification import VerifyFixUseCase
@@ -37,11 +39,15 @@ _web_gateway = LangChainWebResearchGateway()
 _search_web = SearchWebUseCase(_web_gateway)
 _fetch_url = FetchUrlUseCase(_web_gateway)
 
+# Deep Research adapter — reuses the same web + LLM gateways, no extra cost.
+_llm_gateway = LangChainLLMGateway()
+_deep_research_gateway = DeepResearchAdapter(_web_gateway, _llm_gateway)
+_deep_cve_research = DeepCVEResearchUseCase(_deep_research_gateway)
+
 # Wire the agent-intelligence use cases over their adapters (one instance each).
 # Use cases depend only on ports; these are the concrete adapters injected here.
 _finding_repo = SqlAlchemyFindingRepository()
 _code_ctx = GitHubCodeContextGateway()
-_llm_gateway = LangChainLLMGateway()
 _embeddings = OpenAICompatEmbeddingGateway()
 
 # RAG backend: pgvector when configured and an embedding provider is available,
@@ -51,7 +57,9 @@ if settings.rag_backend.lower() == "pgvector" and _embeddings.available():
     _retriever = PgVectorFindingRetriever(_embeddings, fallback=_lexical_retriever)
 else:
     _retriever = _lexical_retriever
-_triage = TriageFindingUseCase(_finding_repo, _code_ctx, _llm_gateway, _retriever)
+_triage = TriageFindingUseCase(
+    _finding_repo, _code_ctx, _llm_gateway, _retriever, _deep_research_gateway
+)
 _verify_fix = VerifyFixUseCase(_finding_repo, _code_ctx)
 _find_similar = FindSimilarFindingsUseCase(_finding_repo, _retriever)
 _correlate = CorrelateFindingsUseCase(_finding_repo, _llm_gateway)
@@ -114,6 +122,23 @@ async def tool_create_fix_pr(finding_id: int, config: RunnableConfig) -> dict:
     MUST ask for user confirmation before calling this tool."""
     user_id = (config.get("configurable") or {}).get("user_id", "unknown")
     return await create_fix_pr(finding_id, requested_by=user_id)
+
+
+@tool
+async def tool_deep_research_cve(query: str) -> dict:
+    """Conduct multi-step web research on a CVE, CWE, or vulnerability topic.
+
+    Unlike tool_search_web (single search), this tool:
+      1. Decomposes the query into focused sub-queries (NVD, vendor advisories, PoC repos).
+      2. Searches and fetches each source in parallel.
+      3. Synthesizes findings into a structured report.
+
+    Use this when you need: patch availability, affected versions, fix version,
+    CVSS score, or PoC/exploit availability for a specific vulnerability.
+
+    Returns {query, summary, patch_available, poc_available, affected_versions,
+    fix_version, cvss_score, citations}."""
+    return (await _deep_cve_research.execute(query)).model_dump()
 
 
 @tool
@@ -217,6 +242,31 @@ async def tool_get_pentest_status(scan_id: str) -> dict:
     return result.model_dump()
 
 
+@tool
+async def tool_run_data_analysis(code: str, config: RunnableConfig) -> dict:
+    """Execute Python data analysis code in an E2B sandbox.
+
+    Security findings are pre-loaded at /data/findings.csv with columns:
+      id, rule_id, tool, severity, file_path, status, owasp_category, created_at
+
+    Save charts as .png files to /charts/ — they will be uploaded to Slack automatically.
+    pandas, matplotlib, and seaborn are available.
+
+    Example code:
+      import pandas as pd
+      import matplotlib.pyplot as plt
+      df = pd.read_csv('/data/findings.csv')
+      df['severity'].value_counts().plot(kind='bar')
+      plt.tight_layout()
+      plt.savefig('/charts/severity_breakdown.png')
+
+    Returns {output: str, charts_uploaded: int, error: str|None}."""
+    cfg = config.get("configurable") or {}
+    channel_id = cfg.get("channel_id", "")
+    thread_ts = cfg.get("thread_ts")
+    return await run_analysis_in_sandbox(code, channel_id, thread_ts)
+
+
 # Tool sets per specialist agent
 ANALYSIS_TOOLS = [
     tool_list_findings,
@@ -224,6 +274,7 @@ ANALYSIS_TOOLS = [
     tool_get_stats,
     tool_find_similar_findings,
     tool_correlate_findings,
+    tool_deep_research_cve,
     tool_search_web,
     tool_fetch_url,
 ]
@@ -249,6 +300,7 @@ TRIAGE_TOOLS = [
     tool_find_similar_findings,
     tool_triage_finding,
     tool_correlate_findings,
+    tool_deep_research_cve,
 ]
 
 PENTEST_TOOLS = [
@@ -258,4 +310,10 @@ PENTEST_TOOLS = [
     tool_get_finding,
     tool_search_web,
     tool_fetch_url,
+]
+
+DATA_ANALYSIS_TOOLS = [
+    tool_get_stats,
+    tool_list_findings,
+    tool_run_data_analysis,
 ]
