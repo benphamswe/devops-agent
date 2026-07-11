@@ -1,0 +1,54 @@
+agents:
+  analysis:
+    description: Liệt kê, lọc, giải thích findings và cung cấp thống kê
+    tools:
+      - tool_list_findings
+      - tool_get_finding
+      - tool_get_stats
+      - tool_find_similar_findings
+      - tool_correlate_findings
+      - tool_deep_research_cve
+      - tool_search_web
+      - tool_fetch_url
+
+  triage:
+    description: Phân loại lỗ hổng (true positive / false positive) và gom nhóm lỗi trùng
+    tools:
+      - tool_get_finding
+      - tool_get_code_context
+      - tool_find_similar_findings
+      - tool_triage_finding
+      - tool_correlate_findings
+      - tool_deep_research_cve
+
+  remediation:
+    description: Tạo GitHub PR fix lỗ hổng, verify fix
+    tools:
+      - tool_get_finding
+      - tool_search_web
+      - tool_create_fix_pr
+      - tool_verify_fix
+
+  audit:
+    description: Approve hoặc revoke finding sau khi xem xét
+    tools:
+      - tool_get_finding
+      - tool_approve_finding
+      - tool_revoke_finding
+
+  pentest:
+    description: Khởi chạy scan, kiểm tra trạng thái, báo cáo lỗ hổng web
+    tools:
+      - tool_start_pentest
+      - tool_get_pentest_status
+      - tool_list_findings
+      - tool_get_finding
+      - tool_search_web
+      - tool_fetch_url
+
+  data_analysis:
+    description: Phân tích xu hướng lỗ hổng, tạo biểu đồ, upload lên Slack
+    tools:
+      - tool_get_stats
+      - tool_list_findings
+      - tool_run_data_analysis
