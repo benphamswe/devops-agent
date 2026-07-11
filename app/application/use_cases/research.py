@@ -7,8 +7,8 @@ depend only on the WebResearchGateway port, never on a concrete HTTP/search clie
 import ipaddress
 from urllib.parse import urlparse
 
-from app.application.dto.research import SearchResultDTO
-from app.application.ports.ports import WebResearchGateway
+from app.application.dto.research import CVEResearchResultDTO, SearchResultDTO
+from app.application.ports.ports import DeepResearchGateway, WebResearchGateway
 
 _BLOCKED_HOSTS = {"localhost", "metadata", "metadata.google.internal"}
 
@@ -53,3 +53,19 @@ class FetchUrlUseCase:
     async def execute(self, url: str) -> str:
         _ensure_safe_url(url)
         return await self._gateway.fetch_url(url)
+
+
+class DeepCVEResearchUseCase:
+    """Orchestrate multi-step CVE/advisory research for a security finding."""
+
+    def __init__(self, gateway: DeepResearchGateway) -> None:
+        self._gateway = gateway
+
+    async def execute(self, query: str) -> CVEResearchResultDTO:
+        query = (query or "").strip()
+        if not query:
+            return CVEResearchResultDTO(
+                query="",
+                summary="Truy vấn rỗng — không thể thực hiện nghiên cứu.",
+            )
+        return await self._gateway.research_cve(query)

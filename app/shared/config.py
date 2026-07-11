@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     similarity_top_k: int = 5             # RAG: max precedents retrieved per finding
     correlation_max_findings: int = 200   # correlation: max findings scanned per call
 
+    # E2B sandbox (https://e2b.dev — free 100h/month)
+    e2b_api_key: str = ""
+
     # Jina AI embeddings (free 1M tokens/month — https://jina.ai)
     jina_api_key: str = ""
 

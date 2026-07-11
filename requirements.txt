@@ -31,6 +31,11 @@ langgraph-checkpoint-postgres==3.1.0
 psycopg[binary,pool]==3.3.4
 # LangSmith sandbox client (for testing/debugging)
 langsmith[sandbox]
+# E2B sandbox for Data Analysis agent (https://e2b.dev)
+e2b-code-interpreter>=1.0.0
+# Visualization for Data Analysis agent
+matplotlib>=3.8.0
+seaborn>=0.13.0
 # Tests
 pytest==8.3.4
 pytest-asyncio==0.24.0
