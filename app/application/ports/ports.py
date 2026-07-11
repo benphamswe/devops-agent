@@ -8,6 +8,8 @@ from abc import ABC, abstractmethod
 
 from app.application.dto.research import CVEResearchResultDTO, SearchResultDTO
 from app.application.dto.code_context import CodeContextDTO
+from app.application.dto.findings import SimilarFindingDTO
+from app.domain.entities.finding import Finding
 
 
 class WebResearchGateway(ABC):
@@ -58,6 +60,17 @@ class DeepResearchGateway(ABC):
 
     @abstractmethod
     async def research_cve(self, query: str) -> CVEResearchResultDTO: ...
+
+
+class FindingRetriever(ABC):
+    """Port for retrieving similar resolved findings (RAG precedent lookup).
+
+    Use cases depend on this interface; concrete adapters (lexical, pgvector,
+    hybrid) are injected at the infrastructure wiring point (graph/tools.py).
+    """
+
+    @abstractmethod
+    async def find_similar(self, finding: Finding, k: int = 5) -> list[SimilarFindingDTO]: ...
 
 
 class CveVectorGateway(ABC):

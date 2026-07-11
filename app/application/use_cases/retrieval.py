@@ -14,14 +14,13 @@ from __future__ import annotations
 
 from app.application.dto.findings import SimilarFindingDTO
 from app.infrastructure.repositories.finding_repository import SqlAlchemyFindingRepository
-from app.infrastructure.repositories.finding_retriever import LexicalFindingRetriever
-
+from app.application.ports.ports import FindingRetriever
 
 
 class FindSimilarFindingsUseCase:
     """Return resolved findings similar to a given finding, for RAG grounding."""
 
-    def __init__(self, repo: SqlAlchemyFindingRepository, retriever: LexicalFindingRetriever) -> None:
+    def __init__(self, repo: SqlAlchemyFindingRepository, retriever: FindingRetriever) -> None:
         self._repo = repo
         self._retriever = retriever
 
