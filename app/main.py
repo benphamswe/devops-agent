@@ -1,21 +1,11 @@
 import asyncio
 import logging
+import os
 
-from fastapi import FastAPI
-from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
-
-from app.infrastructure.graph.graph import close_checkpointer, init_graph
-from app.interfaces.api import findings, webhook
-from app.shared.config import settings
-from app.infrastructure.databases.engine import init_db
-from app.infrastructure.scheduler.poller import GitHubPoller
-from app.interfaces.slack.app import slack_app
-from app.interfaces.slack.commands import register_commands
-from app.interfaces.slack.events import register_events
-
+# --- Logging setup first (no langchain deps) ---
 _LOG_FMT = logging.Formatter("%(asctime)s %(levelname)s %(name)s — %(message)s")
 _NOISY_LIBS = (
-    "slack_sdk", "watchfiles", "httpx", "httpcore",
+    "slack_sdk", "slack_bolt", "watchfiles", "httpx", "httpcore",
     "urllib3", "requests", "asyncio", "multipart",
 )
 
@@ -28,24 +18,59 @@ def _configure_logging() -> None:
     resets root-logger handlers on hot-reload.
     """
     level = getattr(logging, settings.log_level.upper(), logging.INFO)
-
     root = logging.getLogger()
     root.setLevel(level)
-
-    # Replace handlers unconditionally — avoids duplicate lines and ensures
-    # our format wins regardless of what uvicorn or prior basicConfig installed.
     for h in root.handlers[:]:
         root.removeHandler(h)
     _h = logging.StreamHandler()
     _h.setFormatter(_LOG_FMT)
     _h.setLevel(level)
     root.addHandler(_h)
-
     for _lib in _NOISY_LIBS:
         logging.getLogger(_lib).setLevel(logging.WARNING)
 
 
+# --- Phoenix tracing: must be registered before any langchain/langgraph import ---
+# auto_instrument=True patches modules at import time; if langchain loads first
+# the instrumentation misses all spans. settings and phoenix.otel have no
+# langchain deps so they are safe to import here.
+from openinference.instrumentation.langchain import LangChainInstrumentor  # noqa: E402
+from phoenix.otel import register as phoenix_register  # noqa: E402
+from app.shared.config import settings  # noqa: E402
+
 _configure_logging()  # import-time: covers first startup before uvicorn's own dictConfig
+
+try:
+    os.environ["PHOENIX_PROJECT_NAME"] = settings.phoenix_project_name
+    os.environ["PHOENIX_COLLECTOR_ENDPOINT"] = settings.phoenix_collector_endpoint
+
+    tracer_provider = phoenix_register(
+        project_name=settings.phoenix_project_name,
+        endpoint=settings.phoenix_collector_endpoint,
+        verbose=False,
+    )
+    # Explicit instrument call — more reliable than auto_instrument=True which
+    # depends on entry-point discovery and can silently find nothing.
+    LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
+    logging.getLogger(__name__).info(
+        "tracing: Phoenix project=%s at %s",
+        settings.phoenix_project_name,
+        settings.phoenix_collector_endpoint,
+    )
+except Exception as _tracing_err:
+    logging.getLogger(__name__).warning("tracing: Phoenix init failed (non-fatal): %s", _tracing_err, exc_info=True)
+
+# --- All other imports after register() so auto_instrument can patch them ---
+from fastapi import FastAPI  # noqa: E402
+from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler  # noqa: E402
+
+from app.infrastructure.graph.graph import close_checkpointer, init_graph  # noqa: E402
+from app.interfaces.api import findings, webhook  # noqa: E402
+from app.infrastructure.databases.engine import init_db  # noqa: E402
+from app.infrastructure.scheduler.poller import GitHubPoller  # noqa: E402
+from app.interfaces.slack.app import slack_app  # noqa: E402
+from app.interfaces.slack.commands import register_commands  # noqa: E402
+from app.interfaces.slack.events import register_events  # noqa: E402
 
 app = FastAPI(title="DevSec Agent", version="0.1.0")
 app.include_router(webhook.router)
