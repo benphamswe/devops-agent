@@ -222,8 +222,8 @@ Confirmation flow:
 4. No reply within 60 s — timeout, action is cancelled
 
 Test coverage (8 tests):
-- Positive confirmations: "có", "yes", "đồng ý", "ok", "1"
-- Negative confirmations: "không", "no", "hủy", "cancel", "0"
+- Positive confirmations: "có" (yes), "yes", "đồng ý" (agree), "ok", "1"
+- Negative confirmations: "không" (no), "no", "hủy" (cancel), "cancel", "0"
 - Invisible characters and bold Slack markup are stripped before parsing
 - Sentences that are too long to parse intent → rejected (treated as cancel)
 - Interrupt payload contains the correct `tool`, `args`, and `question` fields

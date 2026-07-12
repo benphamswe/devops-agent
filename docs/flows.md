@@ -98,10 +98,10 @@ src/services/processor.py — process_run(run_id)
   │
   └─ Step 8: notify_new_finding() — critical/high only
       Slack POST to #security-alerts:
-      "🔴 New CRITICAL finding — #81
+      "New CRITICAL finding — #81
        Rule: CVE-2024-33151 (Trivy)
        File: usr/local/lib/node_modules/...
-       Run /explain 81 để xem AI analysis."
+       Run /explain 81 to view AI analysis."
 ```
 
 ---
@@ -144,7 +144,7 @@ A developer sends a free-form message to the bot. The system routes it to the co
 
 ```
 Developer sends a message in Slack
-  │  "tạo thử pr cho finding 1"
+  │  "create a fix PR for finding 1"
   │  (mention @devsec-agent, or reply in a thread, or DM)
   ▼
 src/slack/events.py
@@ -165,7 +165,7 @@ src/agent/agent.py — DevSecAgent.run()
   ├─ [Guard L4] InjectionGuardrail.check(message)
   │   8 patterns: script injection, "ignore previous instructions",
   │   jailbreak, DAN mode, role override...
-  │   → Reject if matched: "⚠️ Yêu cầu bị từ chối: ..."
+  │   → Reject if matched: "Request rejected: ..."
   │
   ├─ InjectionGuardrail.sanitize(message)
   │   Truncate to 2000 characters + strip control characters
@@ -195,8 +195,8 @@ src/agent/graph.py — LangGraph StateGraph
   │    → Route back to the agent waiting for confirm│
   │                                                 │
   │  Otherwise:                                     │
-  │  ├─ match "tạo pr/fix/patch/bump"  → remediation│
-  │  ├─ match "approve/revoke/duyệt"   → audit      │
+  │  ├─ match "create pr/fix/patch/bump" → remediation│
+  │  ├─ match "approve/revoke"         → audit      │
   │  └─ default                        → analysis   │
   │                                                 │
   │  0 API calls — pure regex                       │
@@ -223,8 +223,8 @@ src/agent/graph.py — LangGraph StateGraph
      │  → Append ToolMessage to messages           │
      │                                             │
      │  LLM receives tool result                   │
-     │  → Generates AIMessage: "Tôi sẽ tạo PR fix…"│
-     │  → Asks user to confirm (destructive action)│
+     │  → Generates AIMessage: "I will create a fix PR…"│
+     │  → Asks user to confirm before proceeding   │
      │                                             │
      │  [END — waiting for user confirmation]      │
      └─────────────────────────────────────────────┘
@@ -243,7 +243,7 @@ src/slack/events.py
 Developer sends: "confirm"
   → Same flow, same thread_id
   → AsyncPostgresSaver restores history: sees a PR confirmation is pending
-  → Router sees "confirm" is an affirmation → scans history → "tạo pr" → remediation
+  → Router sees "confirm" is an affirmation → scans history → "create PR" intent → remediation
   → RemediationAgent has context: knows it is confirming finding #1
   → Calls tool_create_fix_pr(1)
   → Creates branch + commit + PR on GitHub
@@ -309,9 +309,9 @@ tool_create_fix_pr(finding_id=1)
   │   → Return PR URL
   │
   └─ Agent replies in Slack:
-      "✅ Đã tạo PR: https://github.com/owner/repo/pull/42
+      "PR created: https://github.com/owner/repo/pull/42
        Branch: fix/devsec-1-cve-2024-33151
-       Thay đổi: bump brace-expansion 2.0.2 → 2.0.3"
+       Change: bump brace-expansion 2.0.2 → 2.0.3"
 ```
 
 ---
@@ -327,13 +327,13 @@ Developer: "@devsec-agent approve finding 5"
   │   Query DB → returns finding detail
   │
   ├─ Round 2: LLM summarizes finding + asks for confirmation + requests reason
-  │   "Finding #5: SQL Injection tại src/api/user.py:134
-  │    Bạn có muốn approve không? Vui lòng cung cấp lý do (tối thiểu 20 ký tự)."
+  │   "Finding #5: SQL Injection at src/api/user.py:134
+  │    Do you want to approve? Please provide a reason (minimum 20 characters)."
   │
-  Developer: "đã xác nhận false positive, không ảnh hưởng vì có WAF"
+  Developer: "confirmed false positive, no impact because WAF blocks it"
   │
-  ├─ Round 3: LLM receives reason (> 20 characters ✅)
-  │   → tool_approve_finding(5, reason="đã xác nhận false positive...")
+  ├─ Round 3: LLM receives reason (> 20 characters, valid)
+  │   → tool_approve_finding(5, reason="confirmed false positive...")
   │
   ├─ Query DB: UPDATE findings SET
   │     status = "approved",
@@ -343,9 +343,9 @@ Developer: "@devsec-agent approve finding 5"
   │   WHERE id = 5
   │
   └─ Agent replies:
-      "✅ Finding #5 đã được approve.
-       Người duyệt: @user
-       Lý do: đã xác nhận false positive..."
+      "Finding #5 approved.
+       Approved by: @user
+       Reason: confirmed false positive..."
 ```
 
 ---
@@ -398,20 +398,20 @@ src/services/pr_reviewer.py — review_pr()
   │   └─ Findings retrieved (severity, rule_id, file, message)
   │
   ├─ Step 4: LLM generates review (DeepSeek/Gemini/...)
-  │   System prompt: "Bạn là DevSec Agent — bot review bảo mật tự động..."
-  │   → Review comment in Vietnamese:
+  │   System prompt: "You are DevSec Agent — automated security review bot..."
+  │   → Review comment:
   │     + Severity summary
   │     + Explanation of each related finding
   │     + Specific fix suggestions
   │     + Recommendation: safe to merge or fix first
   │
   ├─ Step 5: Build comment body
-  │   ## 🤖 DevSec Agent — Security Review
-  │   **Findings liên quan:** 1 high, 2 medium
+  │   ## DevSec Agent — Security Review
+  │   **Related findings:** 1 high, 2 medium
   │   ---
   │   [LLM-generated content]
   │   ---
-  │   *Tự động bởi DevSec Agent • /explain <id> để xem chi tiết*
+  │   *Automated by DevSec Agent • use /explain <id> for details*
   │
   └─ Step 6: Post comment on the PR
       GitHub API → POST /repos/{owner}/{repo}/issues/{n}/comments

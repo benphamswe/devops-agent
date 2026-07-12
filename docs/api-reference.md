@@ -112,13 +112,13 @@ Calls the LLM to analyze a finding and returns a response in Vietnamese: vulnera
 ### /approve \<id\> \<reason\>
 
 ```
-/approve 81 Đã kiểm tra xác nhận không ảnh hưởng production
+/approve 81 Verified: no production impact confirmed
 ```
 
 ### /revoke \<id\> \<reason\>
 
 ```
-/revoke 81 Phát hiện vẫn còn lỗ hổng trong branch mới
+/revoke 81 Vulnerability still present in the new branch
 ```
 
 ### /secstats
@@ -132,21 +132,21 @@ Overview: total findings, breakdown by severity and status.
 Mention the bot, send a DM, or reply in a thread.
 
 ```
-@devsec-agent liệt kê findings critical
-@devsec-agent tạo PR fix finding 81
-@devsec-agent approve finding 5, lý do: đã xác nhận false positive
+@devsec-agent list critical findings
+@devsec-agent create a fix PR for finding 81
+@devsec-agent approve finding 5, reason: confirmed false positive
 
 # In a thread — no tag needed
-tạo PR fix đi
-giải thích chi tiết hơn
+create the fix PR
+explain in more detail
 ```
 
 ### Router Logic (keyword matching)
 
 | Pattern in message | Agent selected |
 |---|---|
-| `fix` · `patch` · `bump` · `create pr` (and Vietnamese equivalents: `tạo pr`, `vá lỗi`) | `RemediationAgent` |
-| `approve` · `revoke` (and Vietnamese equivalents: `duyệt`, `phê duyệt`, `thu hồi`) | `AuditAgent` |
+| `fix` · `patch` · `bump` · `create pr` (and Vietnamese equivalents for the same intent) | `RemediationAgent` |
+| `approve` · `revoke` (and Vietnamese equivalents for the same intent) | `AuditAgent` |
 | Everything else | `AnalysisAgent` |
 
 The router uses regex — no API calls consumed.
