@@ -9,8 +9,8 @@ No real DB or LLM calls: repositories are replaced with fakes/mocks.
 asyncio_mode = auto (set in pytest.ini).
 
 Patch strategy: SqlAlchemyMemoryRepository is imported at the top level of
-graph.py, so we patch it in the graph module's namespace
-(app.infrastructure.graph.graph.SqlAlchemyMemoryRepository).
+nodes/memory.py, so we patch it in that module's namespace
+(app.infrastructure.graph.nodes.memory.SqlAlchemyMemoryRepository).
 """
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-# Patch target: the name as bound in graph.py's namespace (top-level import).
-_REPO_CLS = "app.infrastructure.graph.graph.SqlAlchemyMemoryRepository"
+# Patch target: the name as bound in nodes/memory.py's namespace (top-level import).
+_REPO_CLS = "app.infrastructure.graph.nodes.memory.SqlAlchemyMemoryRepository"
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +79,7 @@ async def test_memory_save_persists_todos():
 
     with _repo_patch(mock_repo):
         with patch(
-            "app.infrastructure.graph.graph.get_run_context",
+            "app.infrastructure.graph.nodes.memory.get_run_context",
             return_value={"user_id": "user_42", "thread_id": "thread_99"},
         ):
             await memory_save_node(state, config)
@@ -119,7 +119,7 @@ async def test_memory_save_skips_todos_when_empty():
 
     with _repo_patch(mock_repo):
         with patch(
-            "app.infrastructure.graph.graph.get_run_context",
+            "app.infrastructure.graph.nodes.memory.get_run_context",
             return_value={"user_id": "user_42", "thread_id": "thread_99"},
         ):
             await memory_save_node(state, config)

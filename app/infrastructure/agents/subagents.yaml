@@ -10,6 +10,8 @@ agents:
       - tool_deep_research_cve
       - tool_search_web
       - tool_fetch_url
+      - tool_search_memory
+      - tool_save_memory
 
   triage:
     description: Phân loại lỗ hổng (true positive / false positive) và gom nhóm lỗi trùng
@@ -20,6 +22,8 @@ agents:
       - tool_triage_finding
       - tool_correlate_findings
       - tool_deep_research_cve
+      - tool_search_memory
+      - tool_save_memory
 
   remediation:
     description: Tạo GitHub PR fix lỗ hổng, verify fix
@@ -37,14 +41,22 @@ agents:
       - tool_revoke_finding
 
   pentest:
-    description: Khởi chạy scan, kiểm tra trạng thái, báo cáo lỗ hổng web
+    description: Khởi chạy scan, so sánh scan, triage và báo cáo lỗ hổng web
     tools:
       - tool_start_pentest
       - tool_get_pentest_status
+      - tool_cancel_pentest
+      - tool_list_pentest_scans
+      - tool_get_pentest_report
+      - tool_compare_pentest_scans
       - tool_list_findings
       - tool_get_finding
+      - tool_triage_finding
+      - tool_deep_research_cve
       - tool_search_web
       - tool_fetch_url
+      - tool_search_memory
+      - tool_save_memory
 
   data_analysis:
     description: Phân tích xu hướng lỗ hổng, tạo biểu đồ, upload lên Slack

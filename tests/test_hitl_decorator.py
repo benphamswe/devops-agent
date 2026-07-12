@@ -90,7 +90,7 @@ async def test_ainterleave_events_yields_messages():
     from app.infrastructure.graph.agent import ainterleave_events
     from langchain_core.messages import AIMessageChunk
 
-    async def fake_astream_events(inputs, config, version):
+    async def fake_astream_events(inputs, config, version, **kwargs):
         yield {"event": "on_chat_model_stream", "data": {"chunk": AIMessageChunk(content="hello")}}
 
     mock_graph = MagicMock()
@@ -104,7 +104,7 @@ async def test_ainterleave_events_yields_messages():
 async def test_ainterleave_events_yields_tool_calls():
     from app.infrastructure.graph.agent import ainterleave_events
 
-    async def fake_astream_events(inputs, config, version):
+    async def fake_astream_events(inputs, config, version, **kwargs):
         yield {"event": "on_tool_start", "name": "search_web", "data": {"input": {"query": "CVE"}}}
 
     mock_graph = MagicMock()
@@ -121,7 +121,7 @@ async def test_ainterleave_events_yields_tool_calls():
 async def test_ainterleave_events_skips_other_events():
     from app.infrastructure.graph.agent import ainterleave_events
 
-    async def fake_astream_events(inputs, config, version):
+    async def fake_astream_events(inputs, config, version, **kwargs):
         yield {"event": "on_chain_start", "data": {}}
 
     mock_graph = MagicMock()

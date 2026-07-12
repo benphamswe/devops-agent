@@ -96,13 +96,13 @@ async def test_drain_queue_sequential_multiple():
 @pytest.mark.asyncio
 async def test_drain_queue_parallel_batch_resolves_to_end():
     """A single parallel batch with no seq_queue behind it ends with next=__end__."""
-    from app.infrastructure.graph import graph as graph_module
+    from app.infrastructure.graph.nodes import planning as planning_module
 
     fake_result = {"messages": []}
 
     with (
-        patch.object(graph_module, "_call_subgraph", new=AsyncMock(return_value=fake_result)),
-        patch.object(graph_module, "_call_deep_subgraph", new=AsyncMock(return_value=fake_result)),
+        patch.object(planning_module, "_call_subgraph", new=AsyncMock(return_value=fake_result)),
+        patch.object(planning_module, "_call_deep_subgraph", new=AsyncMock(return_value=fake_result)),
     ):
         from app.infrastructure.graph.graph import drain_queue_node
 
@@ -121,13 +121,13 @@ async def test_drain_queue_parallel_batch_resolves_to_end():
 @pytest.mark.asyncio
 async def test_drain_queue_parallel_then_sequential():
     """After draining a parallel batch, returns the first seq_queue entry as next."""
-    from app.infrastructure.graph import graph as graph_module
+    from app.infrastructure.graph.nodes import planning as planning_module
 
     fake_result = {"messages": []}
 
     with (
-        patch.object(graph_module, "_call_subgraph", new=AsyncMock(return_value=fake_result)),
-        patch.object(graph_module, "_call_deep_subgraph", new=AsyncMock(return_value=fake_result)),
+        patch.object(planning_module, "_call_subgraph", new=AsyncMock(return_value=fake_result)),
+        patch.object(planning_module, "_call_deep_subgraph", new=AsyncMock(return_value=fake_result)),
     ):
         from app.infrastructure.graph.graph import drain_queue_node
 
@@ -149,11 +149,11 @@ async def test_drain_queue_parallel_then_sequential():
 @pytest.mark.asyncio
 async def test_drain_queue_parallel_unknown_agent_skipped():
     """An unknown agent name in a parallel batch logs a warning and returns {}."""
-    from app.infrastructure.graph import graph as graph_module
+    from app.infrastructure.graph.nodes import planning as planning_module
 
     with (
-        patch.object(graph_module, "_call_subgraph", new=AsyncMock(return_value={"messages": []})),
-        patch.object(graph_module, "_call_deep_subgraph", new=AsyncMock(return_value={"messages": []})),
+        patch.object(planning_module, "_call_subgraph", new=AsyncMock(return_value={"messages": []})),
+        patch.object(planning_module, "_call_deep_subgraph", new=AsyncMock(return_value={"messages": []})),
     ):
         from app.infrastructure.graph.graph import drain_queue_node
 

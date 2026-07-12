@@ -25,6 +25,7 @@ from app.infrastructure.graph.agent import agent
 from app.infrastructure.graph import graph as _graph_module
 from app.infrastructure.graph.hitl import is_confirmation
 from app.shared.config import settings
+from app.shared.slack_format import md_to_slack
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,7 @@ def register_events(app: AsyncApp):
                             m for m in result.get("messages", [])
                             if hasattr(m, "type") and m.type == "ai" and getattr(m, "content", "")
                         ]
-                        reply = ai_messages[-1].content if ai_messages else "_(Agent không trả về kết quả)_"
+                        reply = md_to_slack(ai_messages[-1].content) if ai_messages else "_(Agent không trả về kết quả)_"
                     except GraphInterrupt as exc:
                         interrupt_val = exc.args[0][0].value if exc.args and exc.args[0] else {}
                         reply = interrupt_val.get("message", "Xác nhận tiếp tục?")

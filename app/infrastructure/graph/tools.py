@@ -4,8 +4,12 @@ LangChain tool wrappers — expose tool implementations to LangGraph agents.
 user_id injection: tools that write audit trail receive user_id via
 RunnableConfig.configurable (set when invoking the graph).
 """
+from typing import Annotated
+
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
+from langgraph.prebuilt.tool_node import InjectedStore
+from langgraph.store.base import BaseStore
 from app.infrastructure.tools.analysis.e2b_sandbox import run_analysis_in_sandbox
 
 from app.shared.config import settings
@@ -22,7 +26,14 @@ from app.infrastructure.tools.research.web_research import LangChainWebResearchG
 from app.infrastructure.tools.research.deep_research import DeepResearchAdapter
 from app.infrastructure.repositories.cve_vector_gateway import PgVectorCveGateway
 from app.application.use_cases.correlation import CorrelateFindingsUseCase
-from app.application.use_cases.pentest import GetPentestStatusUseCase, StartPentestScanUseCase
+from app.application.use_cases.pentest import (
+    ComparePentestScansUseCase,
+    GetPentestReportUseCase,
+    GetPentestStatusUseCase,
+    ListPentestScansUseCase,
+    StartPentestScanUseCase,
+    _running_tasks,
+)
 from app.application.use_cases.research import DeepCVEResearchUseCase, FetchUrlUseCase, SearchWebUseCase
 from app.application.use_cases.retrieval import FindSimilarFindingsUseCase
 from app.application.use_cases.triage import TriageFindingUseCase
@@ -73,6 +84,9 @@ _find_similar = FindSimilarFindingsUseCase(_finding_repo, _retriever)
 _correlate = CorrelateFindingsUseCase(_finding_repo, _llm_gateway)
 _start_pentest = StartPentestScanUseCase()
 _get_pentest_status = GetPentestStatusUseCase()
+_list_pentest_scans = ListPentestScansUseCase()
+_compare_pentest_scans = ComparePentestScansUseCase()
+_get_pentest_report = GetPentestReportUseCase()
 
 
 @tool
@@ -238,6 +252,69 @@ async def tool_start_pentest(
 
 
 @tool
+async def tool_list_pentest_scans(target_url: str | None = None, limit: int = 5) -> list[dict]:
+    """List recent pentest scans, optionally filtered by target_url.
+
+    Returns a list of {scan_id, target_url, status, scan_mode, total_findings,
+    started_at, completed_at} sorted newest first.
+
+    Use this before tool_compare_pentest_scans to find the scan_ids to compare."""
+    results = await _list_pentest_scans.execute(target_url=target_url, limit=limit)
+    return [r.model_dump(mode="json") for r in results]
+
+
+@tool
+async def tool_get_pentest_report(scan_id: str) -> dict:
+    """Get the full pentest report for a completed scan.
+
+    Returns the scan metadata AND all vulnerability findings for that target
+    (cross-scan dedup-aware — shows all known issues for the target URL, not
+    just what the latest scan found). Findings are sorted critical → high → medium → low.
+
+    Use this instead of tool_list_findings when you need pentest-specific context
+    (OWASP categories, target URL, severity breakdown, report path)."""
+    scan_dto, findings = await _get_pentest_report.execute(scan_id)
+    if scan_dto is None:
+        return {"error": f"Scan '{scan_id}' not found"}
+    return {
+        "scan": scan_dto.model_dump(mode="json"),
+        "findings": findings,
+        "total": len(findings),
+        "severity_breakdown": {
+            sev: sum(1 for f in findings if f["severity"] == sev)
+            for sev in ("critical", "high", "medium", "low", "info")
+        },
+    }
+
+
+@tool
+async def tool_compare_pentest_scans(baseline_scan_id: str, current_scan_id: str) -> dict:
+    """Compare two pentest scans and show what changed.
+
+    Returns a diff with:
+    - summary: {new, fixed, unchanged, severity_changed, net_delta}
+    - new: vulnerabilities found in current but not baseline (top 20 by severity)
+    - fixed: vulnerabilities in baseline that are gone in current (top 20)
+    - severity_changed: same vuln type+URL but severity escalated or de-escalated
+
+    Use tool_list_pentest_scans first to get the baseline and current scan_ids."""
+    return await _compare_pentest_scans.execute(baseline_scan_id, current_scan_id)
+
+
+@tool
+async def tool_cancel_pentest(scan_id: str) -> dict:
+    """Cancel a running pentest scan.
+
+    Use only when a scan is taking too long or was started by mistake.
+    If the scan has already completed or failed, this is a no-op."""
+    task = _running_tasks.get(scan_id)
+    if task is None:
+        return {"scan_id": scan_id, "result": "not_running", "message": "Scan is not currently running (may have already completed or failed)."}
+    task.cancel()
+    return {"scan_id": scan_id, "result": "cancelled", "message": f"Cancel signal sent to scan '{scan_id}'."}
+
+
+@tool
 async def tool_get_pentest_status(scan_id: str) -> dict:
     """Get the current status of a pentest scan by its scan_id.
 
@@ -248,6 +325,57 @@ async def tool_get_pentest_status(scan_id: str) -> dict:
     if result is None:
         return {"error": f"Scan '{scan_id}' not found"}
     return result.model_dump()
+
+
+@tool
+async def tool_save_memory(
+    content: str,
+    key: str,
+    config: RunnableConfig,
+    store: Annotated[BaseStore, InjectedStore],
+) -> str:
+    """Save an important fact or decision to long-term memory so it can be recalled
+    in future Slack threads.
+
+    Use this when you observe something worth remembering across sessions:
+    - A triage pattern ("CVE-2021-44228 findings in this project are always true positives")
+    - A user preference ("user tends to revoke semgrep findings from test files")
+    - An organisational policy ("project X never approves findings with CVSS < 4.0")
+
+    key: a short slug describing the memory topic (e.g. "cve-log4shell-policy",
+    "user-triage-preference", "project-risk-appetite").
+    content: the fact to remember, in full natural language (Vietnamese is fine).
+
+    Returns a confirmation string."""
+    cfg = config.get("configurable") or {}
+    user_id = cfg.get("user_id", "system")
+    namespace = ("memories", user_id)
+    await store.aput(namespace, key, {"content": content, "user_id": user_id})
+    return f"Da luu memory: [{key}] {content[:80]}..."
+
+
+@tool
+async def tool_search_memory(
+    query: str,
+    config: RunnableConfig,
+    store: Annotated[BaseStore, InjectedStore],
+) -> list[dict]:
+    """Search long-term memory for facts relevant to query.
+
+    Use this at the start of a session to recall:
+    - Past triage decisions for the same CVE or rule
+    - User or project-level policies noted in previous threads
+    - Any important context saved via tool_save_memory
+
+    Returns a list of {key, content, user_id} dicts, most relevant first."""
+    cfg = config.get("configurable") or {}
+    user_id = cfg.get("user_id", "system")
+    namespace = ("memories", user_id)
+    results = await store.asearch(namespace, query=query, limit=5)
+    return [
+        {"key": r.key, "content": r.value.get("content", ""), "user_id": r.value.get("user_id", "")}
+        for r in results
+    ]
 
 
 @tool
