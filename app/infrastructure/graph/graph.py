@@ -32,13 +32,9 @@ from app.infrastructure.graph.nodes.context import trim_context_node
 from app.infrastructure.graph.nodes.memory import memory_load_node, memory_save_node
 from app.infrastructure.graph.nodes.planning import drain_queue_node, planning_node
 from app.infrastructure.graph.nodes.routing import (
-    classify_intent as _classify_intent,
-    needs_planning as _needs_planning,
     router_node,
 )
 from app.infrastructure.graph.nodes.specialists import (
-    _call_deep_subgraph,
-    _call_subgraph,
     analysis_node,
     audit_node,
     data_analysis_node,

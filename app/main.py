@@ -65,7 +65,7 @@ from fastapi import FastAPI  # noqa: E402
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler  # noqa: E402
 
 from app.infrastructure.graph.graph import close_checkpointer, init_graph  # noqa: E402
-from app.interfaces.api import findings, webhook  # noqa: E402
+from app.interfaces.api import findings, metrics, webhook  # noqa: E402
 from app.infrastructure.databases.engine import init_db  # noqa: E402
 from app.infrastructure.scheduler.poller import GitHubPoller  # noqa: E402
 from app.interfaces.slack.app import slack_app  # noqa: E402
@@ -75,6 +75,7 @@ from app.interfaces.slack.events import register_events  # noqa: E402
 app = FastAPI(title="DevSec Agent", version="0.1.0")
 app.include_router(webhook.router)
 app.include_router(findings.router)
+app.include_router(metrics.router)
 
 
 @app.get("/health")

@@ -1,0 +1,135 @@
+{
+  "timestamp": "20260712T115904",
+  "split": "holdout",
+  "limit": 20,
+  "summary": {
+    "total": 10,
+    "evaluated": 10,
+    "avg_evidence_grounding": 4,
+    "avg_specificity": 3.8,
+    "avg_verdict_consistency": 4.6,
+    "avg_overall": 4.13
+  },
+  "results": [
+    {
+      "finding_id": 1908,
+      "rule_id": "python.flask.security.audit.ssrf-requests",
+      "verdict": "likely_true_positive",
+      "scores": {
+        "evidence_grounding": 4,
+        "specificity": 4,
+        "verdict_consistency": 5,
+        "overall_comment": "Lý do có dẫn chứng cụ thể về code location, CVE và precedent, mô tả đúng pattern SSRF, và logic dẫn đến verdict chặt chẽ."
+      },
+      "avg_score": 4.33
+    },
+    {
+      "finding_id": 1907,
+      "rule_id": "python.requests.security.disabled-cert-validation.disabled-cert-validation",
+      "verdict": "likely_false_positive",
+      "scores": {
+        "evidence_grounding": 3,
+        "specificity": 3,
+        "verdict_consistency": 3,
+        "overall_comment": "Lý do dựa vào precedent nhưng thiếu phân tích về khả năng reachable và không có dẫn chứng cụ thể từ code, dẫn đến đánh giá trung bình ở cả ba tiêu chí."
+      },
+      "avg_score": 3.0
+    },
+    {
+      "finding_id": 1906,
+      "rule_id": "python.lang.security.audit.subprocess-shell-true",
+      "verdict": "uncertain",
+      "scores": {
+        "evidence_grounding": 3,
+        "specificity": 3,
+        "verdict_consistency": 4,
+        "overall_comment": "Lý do có dẫn chứng về precedent và rule_id nhưng thiếu mã nguồn cụ thể, mô tả đúng loại lỗ hổng CWE-78 nhưng chưa chi tiết về pattern tấn công, và logic nhất quán với verdict uncertain do thiếu thông tin xác minh."
+      },
+      "avg_score": 3.33
+    },
+    {
+      "finding_id": 1905,
+      "rule_id": "python.lang.security.deserialization.avoid-pickle",
+      "verdict": "likely_true_positive",
+      "scores": {
+        "evidence_grounding": 4,
+        "specificity": 5,
+        "verdict_consistency": 5,
+        "overall_comment": "Lý do có dẫn chứng cụ thể về vị trí code, CWE, và pattern tấn công, nhưng thiếu xác nhận reachability từ mã nguồn thực tế."
+      },
+      "avg_score": 4.67
+    },
+    {
+      "finding_id": 1904,
+      "rule_id": "python.flask.security.audit.render-template-string.render-template-string",
+      "verdict": "likely_true_positive",
+      "scores": {
+        "evidence_grounding": 4,
+        "specificity": 4,
+        "verdict_consistency": 5,
+        "overall_comment": "Lý do có dẫn chứng cụ thể về rule, CWE, và mức độ nghiêm trọng, nhưng thiếu thông tin về phiên bản Flask và khả năng reachable, tuy nhiên logic nhất quán với verdict."
+      },
+      "avg_score": 4.33
+    },
+    {
+      "finding_id": 1918,
+      "rule_id": "generic.secrets.security.detected-generic-secret",
+      "verdict": "likely_false_positive",
+      "scores": {
+        "evidence_grounding": 5,
+        "specificity": 4,
+        "verdict_consistency": 5,
+        "overall_comment": "Lý do rõ ràng, dẫn chứng cụ thể về vị trí code, precedent chính xác, và logic chặt chẽ dẫn đến kết luận likely_false_positive."
+      },
+      "avg_score": 4.67
+    },
+    {
+      "finding_id": 1917,
+      "rule_id": "generic.secrets.security.detected-generic-secret",
+      "verdict": "likely_false_positive",
+      "scores": {
+        "evidence_grounding": 5,
+        "specificity": 4,
+        "verdict_consistency": 5,
+        "overall_comment": "Lý do có dẫn chứng cụ thể về file location, precedent tương tự, và đặc điểm dữ liệu giả lập, phù hợp chặt chẽ với verdict likely_false_positive."
+      },
+      "avg_score": 4.67
+    },
+    {
+      "finding_id": 1916,
+      "rule_id": "python.lang.security.audit.subprocess-shell-true",
+      "verdict": "uncertain",
+      "scores": {
+        "evidence_grounding": 3,
+        "specificity": 3,
+        "verdict_consistency": 4,
+        "overall_comment": "Lý do có đề cập đến file và ngữ cảnh migration nhưng thiếu dẫn chứng cụ thể từ mã nguồn, mô tả đúng loại lỗ hổng CWE-78 nhưng chưa chi tiết về pattern tấn công, và logic khá nhất quán với verdict uncertain khi nhấn mạnh cần xem xét thêm."
+      },
+      "avg_score": 3.33
+    },
+    {
+      "finding_id": 1915,
+      "rule_id": "python.requests.security.disabled-cert-validation.disabled-cert-validation",
+      "verdict": "likely_false_positive",
+      "scores": {
+        "evidence_grounding": 4,
+        "specificity": 4,
+        "verdict_consistency": 5,
+        "overall_comment": "Lý do dẫn chứng cụ thể về vị trí file test và tham chiếu tiền lệ, mô tả đúng bản chất lỗ hổng CWE-295, và logic chặt chẽ dẫn đến kết luận likely_false_positive."
+      },
+      "avg_score": 4.33
+    },
+    {
+      "finding_id": 1914,
+      "rule_id": "generic.secrets.security.detected-generic-secret",
+      "verdict": "likely_false_positive",
+      "scores": {
+        "evidence_grounding": 5,
+        "specificity": 4,
+        "verdict_consistency": 5,
+        "overall_comment": "Lý do dẫn chứng cụ thể từ code location, bối cảnh test, và không có exploit, nhưng thiếu chi tiết về CWE-798 pattern."
+      },
+      "avg_score": 4.67
+    }
+  ]
+}

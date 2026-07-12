@@ -3,6 +3,7 @@ DevSecAgent — public entry point for Slack events/commands.
 Delegates to the LangGraph multi-agent graph.
 """
 import logging
+import time
 from typing import Any, AsyncIterator
 
 from langchain_core.messages import HumanMessage
@@ -72,6 +73,7 @@ class DevSecAgent:
 
         # rate-limit retry delegated to LLMManager.generate() for non-LangGraph callers
         try:
+            _t0 = time.perf_counter()
             result = await _graph_module.graph.ainvoke(
                 {
                     "messages": [HumanMessage(content=user_message)],
@@ -80,6 +82,11 @@ class DevSecAgent:
                 },
                 config=config,
                 durability="async",
+            )
+            _elapsed_ms = (time.perf_counter() - _t0) * 1000
+            logger.info(
+                "run_latency_ms=%.0f user=%s thread=%s",
+                _elapsed_ms, user_id, effective_thread,
             )
             # Last AI message from the graph
             ai_messages = [

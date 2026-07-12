@@ -1,0 +1,106 @@
+{
+  "timestamp": "20260712T115824",
+  "dry_run": false,
+  "summary": {
+    "total": 10,
+    "correct": 7,
+    "accuracy_pct": 70.0,
+    "tp_recall_pct": 60.0,
+    "fp_suppression_rate_pct": 80.0,
+    "latency_avg_ms": 13146.9,
+    "latency_p50_ms": 12980.0,
+    "latency_p95_ms": 21312.4
+  },
+  "results": [
+    {
+      "label": "FP-06",
+      "finding_id": 1914,
+      "expected_verdict": "likely_false_positive",
+      "got_verdict": "likely_false_positive",
+      "confidence": "high",
+      "latency_ms": 21312.4,
+      "match": true
+    },
+    {
+      "label": "FP-07",
+      "finding_id": 1915,
+      "expected_verdict": "likely_false_positive",
+      "got_verdict": "likely_false_positive",
+      "confidence": "high",
+      "latency_ms": 10697.3,
+      "match": true
+    },
+    {
+      "label": "FP-08",
+      "finding_id": 1916,
+      "expected_verdict": "likely_false_positive",
+      "got_verdict": "uncertain",
+      "confidence": "low",
+      "latency_ms": 13845.6,
+      "match": false
+    },
+    {
+      "label": "FP-09",
+      "finding_id": 1917,
+      "expected_verdict": "likely_false_positive",
+      "got_verdict": "likely_false_positive",
+      "confidence": "high",
+      "latency_ms": 14013.3,
+      "match": true
+    },
+    {
+      "label": "FP-10",
+      "finding_id": 1918,
+      "expected_verdict": "likely_false_positive",
+      "got_verdict": "likely_false_positive",
+      "confidence": "high",
+      "latency_ms": 16099.1,
+      "match": true
+    },
+    {
+      "label": "TP-06",
+      "finding_id": 1904,
+      "expected_verdict": "likely_true_positive",
+      "got_verdict": "likely_true_positive",
+      "confidence": "high",
+      "latency_ms": 12980.0,
+      "match": true
+    },
+    {
+      "label": "TP-07",
+      "finding_id": 1905,
+      "expected_verdict": "likely_true_positive",
+      "got_verdict": "likely_true_positive",
+      "confidence": "high",
+      "latency_ms": 10591.1,
+      "match": true
+    },
+    {
+      "label": "TP-08",
+      "finding_id": 1906,
+      "expected_verdict": "likely_true_positive",
+      "got_verdict": "uncertain",
+      "confidence": "medium",
+      "latency_ms": 9280.7,
+      "match": false
+    },
+    {
+      "label": "TP-09",
+      "finding_id": 1907,
+      "expected_verdict": "likely_true_positive",
+      "got_verdict": "likely_false_positive",
+      "confidence": "high",
+      "latency_ms": 11483.6,
+      "match": false
+    },
+    {
+      "label": "TP-10",
+      "finding_id": 1908,
+      "expected_verdict": "likely_true_positive",
+      "got_verdict": "likely_true_positive",
+      "confidence": "medium",
+      "latency_ms": 11165.5,
+      "match": true
+    }
+  ]
+}

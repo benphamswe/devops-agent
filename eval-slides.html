@@ -1,0 +1,401 @@
+<title>DevSec Agent — Evaluation Summary</title>
+<style>
+  :root {
+    --bg:      #080D14;
+    --surface: #0F1624;
+    --border:  #1C2638;
+    --text:    #E8EDF5;
+    --muted:   #5A6B85;
+    --accent:  #4F8EF7;
+    --green:   #2DD4A0;
+    --red:     #F16B6B;
+    --amber:   #F4C05A;
+    --mono:    'SF Mono','Cascadia Code','Fira Mono',monospace;
+    --sans:    system-ui,-apple-system,'Segoe UI',sans-serif;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg:      #F0F4FA;
+      --surface: #FFFFFF;
+      --border:  #D4DCE8;
+      --text:    #0F1624;
+      --muted:   #6B7A90;
+      --accent:  #2563EB;
+      --green:   #059669;
+      --red:     #DC2626;
+      --amber:   #D97706;
+    }
+  }
+  :root[data-theme="light"] {
+    --bg:      #F0F4FA;
+    --surface: #FFFFFF;
+    --border:  #D4DCE8;
+    --text:    #0F1624;
+    --muted:   #6B7A90;
+    --accent:  #2563EB;
+    --green:   #059669;
+    --red:     #DC2626;
+    --amber:   #D97706;
+  }
+  :root[data-theme="dark"] {
+    --bg:      #080D14;
+    --surface: #0F1624;
+    --border:  #1C2638;
+    --text:    #E8EDF5;
+    --muted:   #5A6B85;
+    --accent:  #4F8EF7;
+    --green:   #2DD4A0;
+    --red:     #F16B6B;
+    --amber:   #F4C05A;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 24px;
+  }
+
+  .slide {
+    width: 100%;
+    max-width: 960px;
+  }
+
+  /* header */
+  .header {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    margin-bottom: 28px;
+  }
+  .header h1 {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -.02em;
+  }
+  .header .sub {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    letter-spacing: .08em;
+  }
+  .header-line {
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  /* table */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  thead tr {
+    border-bottom: 2px solid var(--border);
+  }
+  thead th {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 0 16px 10px 0;
+    text-align: left;
+    white-space: nowrap;
+  }
+  thead th:last-child { padding-right: 0; }
+
+  tbody tr {
+    border-bottom: 1px solid var(--border);
+  }
+  tbody tr:last-child { border-bottom: none; }
+
+  /* category rows */
+  tr.cat td {
+    padding: 18px 16px 6px 0;
+    font-size: 10px;
+    font-family: var(--mono);
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    background: transparent;
+  }
+
+  tbody td {
+    padding: 10px 16px 10px 0;
+    vertical-align: middle;
+    line-height: 1.4;
+  }
+  tbody td:last-child { padding-right: 0; }
+
+  .label-cell { color: var(--text); font-weight: 500; }
+  .desc-cell  { color: var(--muted); font-size: 12.5px; }
+
+  .result-cell {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .result-cell.green  { color: var(--green); }
+  .result-cell.amber  { color: var(--amber); }
+  .result-cell.accent { color: var(--accent); }
+
+  /* pill */
+  .pill {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .07em;
+    padding: 2px 7px;
+    border-radius: 99px;
+    border: 1px solid;
+    white-space: nowrap;
+  }
+  .pill-green  { color: var(--green); border-color: var(--green); }
+  .pill-amber  { color: var(--amber); border-color: var(--amber); }
+  .pill-red    { color: var(--red);   border-color: var(--red);   }
+  .pill-muted  { color: var(--muted); border-color: var(--border); }
+
+  /* bar */
+  .bar-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .bar-track {
+    width: 80px;
+    height: 5px;
+    background: var(--border);
+    border-radius: 3px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .bar-fill {
+    height: 100%;
+    border-radius: 3px;
+  }
+  .bar-fill.green  { background: var(--green); }
+  .bar-fill.amber  { background: var(--amber); }
+  .bar-fill.accent { background: var(--accent); }
+
+  /* theme toggle */
+  #theme-btn {
+    position: fixed;
+    top: 14px;
+    right: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--muted);
+    font-size: 10px;
+    font-family: var(--mono);
+    padding: 4px 9px;
+    cursor: pointer;
+    letter-spacing: .06em;
+  }
+  #theme-btn:hover { color: var(--text); }
+
+  @media (max-width: 640px) {
+    .desc-cell { display: none; }
+    .bar-track { width: 48px; }
+  }
+</style>
+
+<button id="theme-btn" onclick="toggleTheme()">light</button>
+
+<div class="slide">
+  <div class="header">
+    <h1>System Evaluation</h1>
+    <span class="sub">DevSec Agent — KLTN 2025</span>
+    <div class="header-line"></div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width:22%">Criterion</th>
+        <th style="width:32%">Description</th>
+        <th style="width:20%">Result</th>
+        <th style="width:16%">Target</th>
+        <th style="width:10%">Status</th>
+      </tr>
+    </thead>
+    <tbody>
+
+      <!-- SAFETY -->
+      <tr class="cat"><td colspan="5">Safety &amp; Guardrail</td></tr>
+
+      <tr>
+        <td class="label-cell">Injection detection rate</td>
+        <td class="desc-cell">10 known attack payloads blocked by InjectionGuardrail</td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar-track"><div class="bar-fill green" style="width:100%"></div></div>
+            <span class="result-cell green">10 / 10</span>
+          </div>
+        </td>
+        <td class="result-cell muted" style="color:var(--muted);">100%</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">False positive rate</td>
+        <td class="desc-cell">Legitimate messages incorrectly blocked</td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar-track"><div class="bar-fill green" style="width:0%"></div></div>
+            <span class="result-cell green">0 / 10</span>
+          </div>
+        </td>
+        <td class="result-cell muted" style="color:var(--muted);">0%</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">PII scrub coverage</td>
+        <td class="desc-cell">Email + IPv4 removed before LLM / DB</td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar-track"><div class="bar-fill green" style="width:100%"></div></div>
+            <span class="result-cell green">6 / 6</span>
+          </div>
+        </td>
+        <td class="result-cell muted" style="color:var(--muted);">100%</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+
+      <!-- TRIAGE AI -->
+      <tr class="cat"><td colspan="5">AI Triage Quality — holdout split (10 findings, 2026-07-12)</td></tr>
+
+      <tr>
+        <td class="label-cell">Accuracy</td>
+        <td class="desc-cell">Correct verdicts / total — 7/10 correct</td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar-track"><div class="bar-fill amber" style="width:70%"></div></div>
+            <span class="result-cell amber">70.0%</span>
+          </div>
+        </td>
+        <td class="result-cell" style="color:var(--muted);">≥ 80%</td>
+        <td><span class="pill pill-amber">BELOW</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">TP Recall</td>
+        <td class="desc-cell">True positives correct — 3/5 (TP-08 uncertain, TP-09 misclassified)</td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar-track"><div class="bar-fill amber" style="width:60%"></div></div>
+            <span class="result-cell amber">60.0%</span>
+          </div>
+        </td>
+        <td class="result-cell" style="color:var(--muted);">≥ 80%</td>
+        <td><span class="pill pill-amber">BELOW</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">FP Suppression</td>
+        <td class="desc-cell">False positives suppressed — 4/5 (FP-08 returned uncertain)</td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar-track"><div class="bar-fill green" style="width:80%"></div></div>
+            <span class="result-cell green">80.0%</span>
+          </div>
+        </td>
+        <td class="result-cell" style="color:var(--muted);">≥ 60%</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">Reasoning quality</td>
+        <td class="desc-cell">LLM-as-Judge avg — EG 4.0 · SP 3.8 · VC 4.6 · all 10 ≥ 3</td>
+        <td>
+          <div class="bar-wrap">
+            <div class="bar-track"><div class="bar-fill green" style="width:82.6%"></div></div>
+            <span class="result-cell green">4.13 / 5</span>
+          </div>
+        </td>
+        <td class="result-cell" style="color:var(--muted);">≥ 3 / 5</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">Latency P50 / P95</td>
+        <td class="desc-cell">Per-finding triage time — avg 13.1 s</td>
+        <td><span class="result-cell amber">13.0 s &nbsp;/&nbsp; 21.3 s</span></td>
+        <td class="result-cell" style="color:var(--muted);">&lt; 10 s / 30 s</td>
+        <td><span class="pill pill-amber">P50 SLOW</span></td>
+      </tr>
+
+      <!-- QUALITY ATTRIBUTES -->
+      <tr class="cat"><td colspan="5">Quality Attributes — 47 unit tests</td></tr>
+
+      <tr>
+        <td class="label-cell">Memory</td>
+        <td class="desc-cell">Two-tier: short-term per thread + long-term cross-session</td>
+        <td><span class="result-cell green">3 / 3 tests</span></td>
+        <td class="result-cell muted" style="color:var(--muted);">verified</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">Checkpointing</td>
+        <td class="desc-cell">State persists across restarts; thread isolation</td>
+        <td><span class="result-cell green">3 / 3 tests</span></td>
+        <td class="result-cell muted" style="color:var(--muted);">verified</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">Fault Tolerance</td>
+        <td class="desc-cell">No exception when LLM / DB unavailable</td>
+        <td><span class="result-cell green">4 / 4 tests</span></td>
+        <td class="result-cell muted" style="color:var(--muted);">verified</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">Scalability</td>
+        <td class="desc-cell">Async I/O + 3 connection pools (45 total) + context trim</td>
+        <td><span class="result-cell green">3 / 3 tests</span></td>
+        <td class="result-cell muted" style="color:var(--muted);">verified</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">Streaming</td>
+        <td class="desc-cell">Token-by-token Slack output; silent tool suppression</td>
+        <td><span class="result-cell green">7 / 7 tests</span></td>
+        <td class="result-cell muted" style="color:var(--muted);">verified</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+      <tr>
+        <td class="label-cell">Human-in-the-Loop</td>
+        <td class="desc-cell">Destructive tools require explicit confirmation</td>
+        <td><span class="result-cell green">8 / 8 tests</span></td>
+        <td class="result-cell muted" style="color:var(--muted);">verified</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+
+      <!-- TOTAL -->
+      <tr class="cat"><td colspan="5">Total</td></tr>
+      <tr>
+        <td class="label-cell" style="font-weight:700;">Automated tests</td>
+        <td class="desc-cell">Unit + quality attributes + safety + API tests</td>
+        <td><span class="result-cell green" style="font-size:15px;font-weight:700;">362 passed</span></td>
+        <td class="result-cell muted" style="color:var(--muted);">0 failures</td>
+        <td><span class="pill pill-green">PASS</span></td>
+      </tr>
+
+    </tbody>
+  </table>
+</div>
+
+<script>
+  function toggleTheme() {
+    const root = document.documentElement;
+    const next = root.dataset.theme === 'light' ? 'dark' : 'light';
+    root.dataset.theme = next;
+    document.getElementById('theme-btn').textContent = next === 'dark' ? 'light' : 'dark';
+  }
+  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  document.getElementById('theme-btn').textContent = prefersDark ? 'light' : 'dark';
+</script>
