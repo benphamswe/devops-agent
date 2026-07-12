@@ -4,7 +4,7 @@ import logging
 from fastapi import FastAPI
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
 
-from app.infrastructure.graph.graph import init_graph
+from app.infrastructure.graph.graph import close_checkpointer, init_graph
 from app.interfaces.api import findings, webhook
 from app.shared.config import settings
 from app.infrastructure.databases.engine import init_db
@@ -74,3 +74,8 @@ async def startup():
         "DevSec Agent started — Slack Socket Mode + GitHub Poller %s",
         "active" if settings.enable_poller else "disabled",
     )
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    await close_checkpointer()

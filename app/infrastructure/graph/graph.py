@@ -55,27 +55,59 @@ logger = logging.getLogger(__name__)
 
 _checkpointer = None
 _store: AsyncPostgresStore | None = None
+# Kept at module level so shutdown() can close them.
+_checkpointer_pool: AsyncConnectionPool | None = None
+_store_pool: AsyncConnectionPool | None = None
 
 
 async def init_checkpointer() -> None:
-    global _checkpointer, _store
+    global _checkpointer, _store, _checkpointer_pool, _store_pool
     conn_string = settings.database_url.replace("postgresql+asyncpg://", "postgresql://", 1)
-    pool = AsyncConnectionPool(conninfo=conn_string, max_size=10, open=False, kwargs={"autocommit": True})
+
+    pool = AsyncConnectionPool(
+        conninfo=conn_string,
+        min_size=2,
+        max_size=10,
+        open=False,
+        timeout=30,
+        kwargs={"autocommit": True},
+    )
     await pool.open()
     checkpointer = AsyncPostgresSaver(pool)
     await checkpointer.setup()
     _checkpointer = checkpointer
+    _checkpointer_pool = pool
 
-    store_pool = AsyncConnectionPool(conninfo=conn_string, max_size=5, open=False, kwargs={"autocommit": True})
+    store_pool = AsyncConnectionPool(
+        conninfo=conn_string,
+        min_size=1,
+        max_size=5,
+        open=False,
+        timeout=30,
+        kwargs={"autocommit": True},
+    )
     await store_pool.open()
     store = AsyncPostgresStore(store_pool)
     await store.setup()
     _store = store
+    _store_pool = store_pool
 
     # Share the store reference with memory nodes so they can query it.
     nodes.memory.long_term_store = store
 
     logger.info("init_checkpointer: checkpointer + PostgresStore ready")
+
+
+async def close_checkpointer() -> None:
+    """Close both connection pools. Call from the FastAPI shutdown handler."""
+    global _checkpointer_pool, _store_pool
+    if _checkpointer_pool is not None:
+        await _checkpointer_pool.close()
+        _checkpointer_pool = None
+    if _store_pool is not None:
+        await _store_pool.close()
+        _store_pool = None
+    logger.info("close_checkpointer: pools closed")
 
 
 def _build(checkpointer) -> object:

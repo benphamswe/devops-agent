@@ -10,6 +10,7 @@ from langgraph.errors import GraphInterrupt, GraphRecursionError
 
 from app.shared.guardrails import injection_guard
 from app.shared.run_context import make_config
+from app.shared.slack_format import md_to_slack
 from app.infrastructure.graph import graph as _graph_module
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ async def ainterleave_events(
     Equivalent of LangChain 1.x stream_events(v3).interleave("messages","tool_calls")
     but async-safe and compatible with astream_events(v2).
     """
-    async for event in graph.astream_events(inputs, config=config, version="v2"):
+    async for event in graph.astream_events(inputs, config=config, version="v2", durability="async"):
         etype = event.get("event", "")
         if etype == "on_chat_model_stream":
             text = _chunk_text(event.get("data", {}).get("chunk"))
@@ -78,6 +79,7 @@ class DevSecAgent:
                     "next": "",
                 },
                 config=config,
+                durability="async",
             )
             # Last AI message from the graph
             ai_messages = [
@@ -85,7 +87,7 @@ class DevSecAgent:
                 if hasattr(m, "type") and m.type == "ai" and getattr(m, "content", "")
             ]
             if ai_messages:
-                return ai_messages[-1].content
+                return md_to_slack(ai_messages[-1].content)
 
             # ainvoke() returned normally but produced no AI text — check whether
             # the graph is actually suspended at an interrupt() checkpoint.
