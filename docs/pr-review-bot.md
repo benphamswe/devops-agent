@@ -20,42 +20,42 @@ Developer opens a Pull Request on GitHub
 ┌─────────────────────────────────────────────────────┐
 │               DevSec Agent — Webhook Handler         │
 │                                                     │
-│  1. Verify chữ ký HMAC-SHA256                       │
+│  1. Verify HMAC-SHA256 signature                     │
 │     hmac(GITHUB_WEBHOOK_SECRET, body) == signature  │
-│     → Từ chối nếu không khớp (401 Unauthorized)     │
+│     → Reject if mismatch (401 Unauthorized)          │
 │                                                     │
 │  2. Parse payload                                   │
 │     pr_number, pr_title, pr_author, owner, repo     │
 │                                                     │
-│  3. Return 202 Accepted ngay lập tức                │
-│     (GitHub không bị timeout chờ phân tích)         │
+│  3. Return 202 Accepted immediately                  │
+│     (GitHub never waits for analysis to complete)    │
 │                                                     │
-│  4. Kick off review task bất đồng bộ (asyncio)      │
+│  4. Kick off async review task (asyncio)             │
 └──────────────────────┬──────────────────────────────┘
                        │ background task
                        ▼
 ┌─────────────────────────────────────────────────────┐
 │               PR Reviewer Service                    │
 │                                                     │
-│  Bước 1: Lấy danh sách files thay đổi               │
+│  Step 1: Fetch list of changed files                 │
 │  GET /repos/{owner}/{repo}/pulls/{n}/files          │
 │  → ["src/auth/login.js", "api/user.py", ...]        │
 │                                                     │
-│  Bước 2: Query PostgreSQL                           │
+│  Step 2: Query PostgreSQL                           │
 │  SELECT findings WHERE file_path IN (changed_files) │
 │    AND status IN ('pending_review', 'ai_analyzed')  │
-│  → Danh sách findings liên quan đến PR này          │
+│  → Relevant findings for this PR                    │
 │                                                     │
-│  Bước 3: LLM phân tích (DeepSeek/Gemini/...)        │
+│  Step 3: LLM analysis (DeepSeek/Gemini/...)         │
 │  Input: PR title + changed files + findings         │
-│  → Review comment tiếng Việt + gợi ý fix            │
+│  → Security review comment + fix suggestions         │
 │                                                     │
-│  Bước 4: Post comment lên GitHub PR                 │
+│  Step 4: Post comment to GitHub PR                  │
 │  POST /repos/{owner}/{repo}/issues/{n}/comments     │
 └──────────────────────┬──────────────────────────────┘
                        │
                        ▼
-          GitHub PR nhận comment từ @devsec-agent
+          GitHub PR receives comment from @devsec-agent
 ```
 
 ### Example automatically generated comment
@@ -63,30 +63,30 @@ Developer opens a Pull Request on GitHub
 ```
 ## 🤖 DevSec Agent — Security Review
 
-**Findings liên quan:** 1 high, 2 medium
+**Related findings:** 1 high, 2 medium
 
 ---
 
-### Tóm tắt
+### Summary
 
-PR này thay đổi 3 files có liên quan đến 3 findings bảo mật chưa được giải quyết.
+This PR changes 3 files that have 3 unresolved security findings.
 
 ### 🟠 HIGH — #45 `semgrep.sql-injection`
 - **File:** `src/api/user.py:134`
-- **Vấn đề:** Câu query SQL dùng string concatenation với user input
-- **Gợi ý:** Dùng parameterized query hoặc ORM
+- **Issue:** SQL query uses string concatenation with user input
+- **Suggestion:** Use a parameterized query or ORM
 
 ### 🟡 MEDIUM — #52 `trivy.CVE-2024-28863`
 - **File:** `package.json`
-- **Vấn đề:** Dependency `tar` phiên bản 6.1.0 có lỗ hổng Path Traversal
-- **Gợi ý:** Nâng lên `tar >= 6.2.1`
+- **Issue:** Dependency `tar` version 6.1.0 has a Path Traversal vulnerability
+- **Suggestion:** Upgrade to `tar >= 6.2.1`
 
-### Khuyến nghị
+### Recommendation
 
-⚠️ **Nên fix finding #45 trước khi merge** — lỗ hổng SQL Injection có thể bị khai thác trực tiếp.
+**Fix finding #45 before merging** — the SQL Injection vulnerability is directly exploitable.
 
 ---
-*Tự động bởi DevSec Agent • `/explain <id>` để xem chi tiết*
+*Automated by DevSec Agent • use `/explain <id>` for details*
 ```
 
 ---
@@ -102,8 +102,8 @@ GitHub → POST /webhook/github
          Header: X-Hub-Signature-256: sha256=abc123...
 
 Server: hmac(GITHUB_WEBHOOK_SECRET, raw_body, sha256) == "abc123..."
-        → ✅ Hợp lệ → xử lý
-        → ❌ Không khớp → 401 Unauthorized
+        → Valid → process request
+        → Mismatch → 401 Unauthorized
 ```
 
 ### Non-blocking Webhook

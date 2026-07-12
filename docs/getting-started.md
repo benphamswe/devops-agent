@@ -243,9 +243,9 @@ curl https://xxxx-8000.asse.devtunnels.ms/findings/ | python3 -m json.tool
 
 ```
 # In Slack
-@devsec-agent có bao nhiêu lỗi critical?
-@devsec-agent liệt kê findings chưa review
-@devsec-agent tạo PR fix finding 1
+@devsec-agent how many critical findings are there?
+@devsec-agent list findings not yet reviewed
+@devsec-agent create a fix PR for finding 1
 
 /secstats
 /findings high

@@ -78,11 +78,11 @@ grep run_latency_ms /tmp/app.log | awk '{print $NF}' | sort -n
 
 | Metric | Target | How to cite in thesis |
 |---|---|---|
-| Triage accuracy | >= 75% | "Hệ thống đạt X% accuracy trên tập test 20 findings" |
-| TP recall | >= 80% | "X% true positive được phát hiện đúng" |
-| FP suppression | >= 70% | "X% báo động giả bị lọc thành công" |
-| Agent P50 latency | < 15s | "Thời gian phản hồi trung bình X giây" |
-| Agent P95 latency | < 30s | "P95 latency X giây" |
+| Triage accuracy | >= 75% | "System achieved X% accuracy on a test set of 20 findings" |
+| TP recall | >= 80% | "X% of true positives correctly identified" |
+| FP suppression | >= 70% | "X% of false positives successfully suppressed" |
+| Agent P50 latency | < 15s | "Average response time X seconds" |
+| Agent P95 latency | < 30s | "P95 latency X seconds" |
 
 ## Ground truth design
 

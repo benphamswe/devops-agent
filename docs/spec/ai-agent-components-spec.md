@@ -343,8 +343,8 @@ without requiring a full re-run.
            return {}   # pass through
        # Ask the specialist to self-correct
        correction_prompt = (
-           f"Câu trả lời của bạn thiếu thông tin bắt buộc: {issues}. "
-           "Bổ sung thông tin còn thiếu vào câu trả lời."
+           f"Your response is missing required information: {issues}. "
+           "Please add the missing information to your answer."
        )
        # Re-invoke the same specialist with a correction turn (max 1 retry)
        ...
@@ -419,7 +419,7 @@ confirmation step) rather than in CI.
    [
      {
        "id": "triage-001",
-       "input": "phân loại finding #1",
+       "input": "classify finding #1",
        "mock_finding": {"id": 1, "rule_id": "semgrep.sql-injection", "severity": "high", ...},
        "mock_code_context": "cursor.execute(f'SELECT * FROM users WHERE id={user_id}')",
        "expect_verdict": "true_positive",

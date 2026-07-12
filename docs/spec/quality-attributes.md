@@ -146,7 +146,7 @@ Handles provider-specific error formats (Gemini `ResourceExhausted`, OpenAI `Rat
 except Exception:
     return TriageResultDTO(
         verdict="uncertain", confidence="low",
-        reasoning="Đã xảy ra lỗi...; cần con người xem xét.",
+        reasoning="An error occurred...; human review required.",
         recommended_action="human_review",
     )
 ```
@@ -291,7 +291,7 @@ Tool fires request_confirmation()
     → LangGraph suspends graph, saves checkpoint
       → Slack handler catches GraphInterrupt
         → Sends confirmation prompt to user
-          → User replies (ok / xác nhận / có / ...)
+          → User replies (ok / confirm / yes / ...)
             → is_confirmation() returns True
               → graph.ainvoke(Command(resume=True))
                 → Execution resumes after interrupt()
@@ -330,7 +330,7 @@ Write actions require a minimum 20-character reason (conventions.md). The reason
 # 1. Ask the agent to approve a finding
 @devsec approve finding 1
 
-# Expected bot response: "Xác nhận thực hiện: Approve finding #1 ...?"
+# Expected bot response: "Confirm action: Approve finding #1 ...?"
 # 2. Confirm
 ok
 # Expected: finding status updated to "approved", audit fields written

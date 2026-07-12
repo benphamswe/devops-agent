@@ -10,7 +10,7 @@ DevSec Agent is an AI-integrated DevSecOps system that ingests findings from CI/
 
 ```
 ┌─────────────────────────────────┐   ┌─────────────────────────────────┐
-│      Developer Workflow          │   │      Developer mở Pull Request   │
+│      Developer Workflow          │   │      Developer opens Pull Request   │
 │    git push → GitHub repo        │   │      GitHub → PR event           │
 └───────────────┬─────────────────┘   └──────────────┬──────────────────┘
                 │ trigger                              │ POST /webhook/github
@@ -20,7 +20,7 @@ DevSec Agent is an AI-integrated DevSecOps system that ingests findings from CI/
 │   Trivy · Semgrep · Snyk          │   ┌─────────────────────────────────┐
 │   SARIF / JSON artifacts          │   │      PR Review Bot               │
 │   POST /webhook/pipeline-complete │   │                                 │
-└───────────────┬───────────────────┘   │  1. Verify HMAC-SHA256          │
+└───────────────┬───────────────────┘   │  1. Verify HMAC-SHA256 signature│
                 │ + poller fallback     │  2. get_pr_files()              │
                 │   (every 5 min)       │  3. query findings (DB)         │
                 ▼                       │  4. LLM generate review         │
@@ -89,7 +89,7 @@ DevSec Agent is an AI-integrated DevSecOps system that ingests findings from CI/
 │  │  PostgreSQL 17 — pentest_scans + findings (tool='pentest')    │ │
 │  └────────────────────────────────────────────────────────────────┘ │
 │                                                                      │
-│  Slack Interface (Socket Mode — không cần public URL)                │
+│  Slack Interface (Socket Mode — no public URL required)              │
 │  /findings  /explain  /approve  /revoke  /secstats  /pentest        │
 └────────────────────────────────────────────────────────────────────┘
          │                              │ create_fix_pr · PR comment
@@ -184,10 +184,10 @@ thread_id = "{slack_channel}:{thread_ts}" — one graph state per Slack thread
 Developer follow-up questions work naturally across restarts:
 
 ```
-[msg 1] "liệt kê findings critical"   → agent trả về list
-[msg 2] "giải thích cái đầu tiên"     → agent nhớ context, giải thích finding #1
-[msg 3] "tạo PR fix nó đi"           → graph PAUSES (interrupt) → "Xác nhận tạo PR?"
-[msg 4] "xác nhận"                   → graph RESUMES → gọi create_fix_pr → PR URL
+[msg 1] "list critical findings"              → agent returns a list
+[msg 2] "explain the first one"              → agent recalls context, explains finding #1
+[msg 3] "create a fix PR for it"     → graph PAUSES (interrupt) → "Confirm PR creation?"
+[msg 4] "confirm"                    → graph RESUMES → calls create_fix_pr → PR URL
 ```
 
 **Cross-session Episodic Memory**: `AsyncPostgresStore` (separate from the checkpointer)
@@ -313,7 +313,7 @@ tool_triage_finding(finding_id)
   ↓ FindingRepository.get(finding_id)
   ↓ CodeContextGateway.get_context(file_path, line_number, ±40 lines)
   ↓ FindingRetriever.find_similar(finding, k=similarity_top_k)  ← RAG precedents
-  ↓ LLM prompt (Vietnamese) — "assess reachability, exploitability,
+  ↓ LLM prompt — "assess reachability, exploitability,
       test-code indicators, and past-decision precedents"
   ↓ JSON response → _normalize(verdict)
       valid values: likely_true_positive | likely_false_positive | uncertain
@@ -345,7 +345,7 @@ Load up to correlation_max_findings (default 200) findings
   ↓ bucket findings by key, drop singletons
   ↓ per multi-member bucket:
       _root_cause_label() — LLM generates a one-line Vietnamese label
-          e.g. "SQL Injection trong tầng truy cập dữ liệu (3 findings)"
+          e.g. "SQL Injection in the data-access layer (3 findings)"
           fallback (LLM unavailable): "{CWE} in {dir} ({count} findings)"
   ↓ sort: severity rank descending → group size descending
   ↓ return list[CorrelationGroupDTO]
