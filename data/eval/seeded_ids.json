@@ -1,0 +1,102 @@
+[
+  {
+    "label": "FP-01",
+    "id": 1909,
+    "expected": "likely_false_positive"
+  },
+  {
+    "label": "FP-02",
+    "id": 1910,
+    "expected": "likely_false_positive"
+  },
+  {
+    "label": "FP-03",
+    "id": 1911,
+    "expected": "likely_false_positive"
+  },
+  {
+    "label": "FP-04",
+    "id": 1912,
+    "expected": "likely_false_positive"
+  },
+  {
+    "label": "FP-05",
+    "id": 1913,
+    "expected": "likely_false_positive"
+  },
+  {
+    "label": "FP-06",
+    "id": 1914,
+    "expected": "likely_false_positive"
+  },
+  {
+    "label": "FP-07",
+    "id": 1915,
+    "expected": "likely_false_positive"
+  },
+  {
+    "label": "FP-08",
+    "id": 1916,
+    "expected": "likely_false_positive"
+  },
+  {
+    "label": "FP-09",
+    "id": 1917,
+    "expected": "likely_false_positive"
+  },
+  {
+    "label": "FP-10",
+    "id": 1918,
+    "expected": "likely_false_positive"
+  },
+  {
+    "label": "TP-01",
+    "id": 1899,
+    "expected": "likely_true_positive"
+  },
+  {
+    "label": "TP-02",
+    "id": 1900,
+    "expected": "likely_true_positive"
+  },
+  {
+    "label": "TP-03",
+    "id": 1901,
+    "expected": "likely_true_positive"
+  },
+  {
+    "label": "TP-04",
+    "id": 1902,
+    "expected": "likely_true_positive"
+  },
+  {
+    "label": "TP-05",
+    "id": 1903,
+    "expected": "likely_true_positive"
+  },
+  {
+    "label": "TP-06",
+    "id": 1904,
+    "expected": "likely_true_positive"
+  },
+  {
+    "label": "TP-07",
+    "id": 1905,
+    "expected": "likely_true_positive"
+  },
+  {
+    "label": "TP-08",
+    "id": 1906,
+    "expected": "likely_true_positive"
+  },
+  {
+    "label": "TP-09",
+    "id": 1907,
+    "expected": "likely_true_positive"
+  },
+  {
+    "label": "TP-10",
+    "id": 1908,
+    "expected": "likely_true_positive"
+  }
+]
