@@ -113,6 +113,10 @@ class Settings(BaseSettings):
     # Directory where HTML reports are saved (one file per scan_id).
     pentest_reports_dir: str = "pentest_reports"
 
+    # Observability — Arize Phoenix
+    phoenix_collector_endpoint: str = "http://localhost:6006/v1/traces"
+    phoenix_project_name: str = "devsec-agent"
+
     # App
     app_env: str = "development"
     log_level: str = "DEBUG"

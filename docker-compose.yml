@@ -28,17 +28,27 @@ services:
         condition: service_healthy
     restart: on-failure
 
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    restart: unless-stopped
+    ports:
+      - "6006:6006"   # Phoenix UI + OTLP HTTP receiver
+
   app:
     build: .
     restart: unless-stopped
     env_file: .env
     environment:
       DATABASE_URL: postgresql+asyncpg://devsec:${POSTGRES_PASSWORD:-devsec}@db:5432/devsec
+      PHOENIX_COLLECTOR_ENDPOINT: http://phoenix:6006/v1/traces
+      PHOENIX_PROJECT_NAME: devsec-agent
     ports:
       - "8000:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
+      phoenix:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health')\" || exit 1"]
       interval: 15s
